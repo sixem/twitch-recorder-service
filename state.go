@@ -184,3 +184,16 @@ func (s *StateManager) StopAll() {
 		_ = rec.Cmd.Process.Signal(os.Interrupt)
 	}
 }
+
+func (s *StateManager) StopRecording(user string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rec, ok := s.recorders[user]
+	if !ok || rec.Cmd.Process == nil {
+		return
+	}
+
+	log.Printf("stopping recorder for %s (pid=%d)", user, rec.PID)
+	_ = rec.Cmd.Process.Signal(os.Interrupt)
+}

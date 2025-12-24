@@ -75,6 +75,11 @@ func main() {
 					log.Printf("error resolving users: %v", err)
 					continue
 				}
+				for user := range userIDs {
+					if _, ok := nextIDs[user]; !ok {
+						state.StopRecording(user)
+					}
+				}
 				userIDs = nextIDs
 				usersByID = nextUsersByID
 			}

@@ -53,18 +53,17 @@ go build -o twitch-recorder .
 
 This'll set it up as a service, so that it is always running.
 
-* Build the binary
-* Copy the binary, `users.txt`, and optional config file to a permanent directory (recommended: `/opt/twitch-recorder`)
-* Create the `.env` file with the required API key and secret
-* Copy `twitch-recorder.service` to `/etc/systemd/system/`
-* Run `systemctl daemon-reload`
-* Run `systemctl enable --now twitch-recorder`
-* View any logs with `journalctl -u twitch-recorder -f`
+1. First, build the binary: `go build -o twitch-recorder .`
+2. Copy the binary, `users.txt` and optional config file to a permanent directory. (e.g.: `/opt/twitch-recorder`)
+4. Create the `.env` file with the required API key and secret
+5. Run `systemctl daemon-reload` to reload the daemon
+6. Run `systemctl enable --now twitch-recorder` to add it as an active service.
 
-**This will:**
+Any logs can now be viewed with `journalctl -u twitch-recorder -f`.
+
+After this, it should:
 
 * Start the service automatically on boot
-* Changes to users.txt are picked up automatically
-* When a stream goes live, recording starts
-* When the stream ends, recording stops
-
+* Changes to `users.txt` will be picked up automatically
+* When a stream goes live, recording will starts
+* When the stream ends, recording will stop
