@@ -1,16 +1,54 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
 
 func main() {
+	if err := loadEnvFile(getenvDefault("TWITCH_ENV_FILE", ".env")); err != nil {
+		log.Printf("error loading env file: %v", err)
+	}
+
+	configPath := getenvDefault("TWITCH_RECORDER_CONFIG", "twitch-recorder.conf")
+	appConfig, err := LoadConfig(configPath)
+	if err != nil {
+		log.Printf("error loading config: %v", err)
+	}
+	if err := applyEnvOverrides(&appConfig); err != nil {
+		log.Printf("error applying env overrides: %v", err)
+	}
+
+	clientID := os.Getenv("TWITCH_CLIENT_ID")
+	clientSecret := os.Getenv("TWITCH_CLIENT_SECRET")
+	if clientID == "" || clientSecret == "" {
+		log.Fatal("TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET must be set")
+	}
+
 	store := NewUserStore("users.txt")
-	state := NewStateManager()
+	state := NewStateManager(RecordingConfig{
+		OutputDir:       appConfig.RecordDir,
+		SubdirPerUser:   appConfig.RecordSubdirPerUser,
+		Quality:         appConfig.StreamlinkQuality,
+		OutputTemplate:  appConfig.StreamlinkOutputTemplate,
+		ConfigPath:      appConfig.StreamlinkConfigPath,
+		TwitchAPIHeader: appConfig.StreamlinkTwitchAPIHeader,
+	})
+	twitch := NewTwitchClient(clientID, clientSecret)
+
+	if _, err := store.LoadIfChanged(); err != nil {
+		log.Printf("error loading users: %v", err)
+	}
+
+	userIDs, usersByID, err := refreshUserCache(twitch, store.Users())
+	if err != nil {
+		log.Printf("error resolving users: %v", err)
+	}
 
 	userTick := time.NewTicker(10 * time.Second)
 	pollTick := time.NewTicker(60 * time.Second)
@@ -26,16 +64,54 @@ func main() {
 	for {
 		select {
 		case <-userTick.C:
-			if err := store.LoadIfChanged(); err != nil {
+			changed, err := store.LoadIfChanged()
+			if err != nil {
 				log.Printf("error loading users: %v", err)
+				continue
+			}
+			if changed {
+				nextIDs, nextUsersByID, err := refreshUserCache(twitch, store.Users())
+				if err != nil {
+					log.Printf("error resolving users: %v", err)
+					continue
+				}
+				userIDs = nextIDs
+				usersByID = nextUsersByID
 			}
 
 		case <-pollTick.C:
-			users := store.Users()
-			log.Printf("poll tick (%d users)", len(users))
+			log.Printf("poll tick (%d users)", len(userIDs))
 
-			// TEMP: assume everyone is online
-			for _, user := range users {
+			recordings := state.ActiveRecordings()
+			logRecordingStatus(recordings)
+
+			recordingUsers := make(map[string]struct{}, len(recordings))
+			for _, rec := range recordings {
+				recordingUsers[rec.User] = struct{}{}
+			}
+
+			idsToCheck := make([]string, 0, len(userIDs))
+			for user, id := range userIDs {
+				if _, ok := recordingUsers[user]; ok {
+					continue
+				}
+				idsToCheck = append(idsToCheck, id)
+			}
+			if len(idsToCheck) == 0 {
+				continue
+			}
+
+			liveIDs, err := twitch.GetLiveUsers(idsToCheck)
+			if err != nil {
+				log.Printf("error checking live users: %v", err)
+				continue
+			}
+
+			for id := range liveIDs {
+				user, ok := usersByID[id]
+				if !ok {
+					continue
+				}
 				state.EnsureRecording(user)
 			}
 
@@ -50,4 +126,57 @@ func main() {
 			return
 		}
 	}
+}
+
+func refreshUserCache(client *TwitchClient, users []string) (map[string]string, map[string]string, error) {
+	userIDs := make(map[string]string)
+	usersByID := make(map[string]string)
+
+	if len(users) == 0 {
+		return userIDs, usersByID, nil
+	}
+
+	resolved, err := client.ResolveUsers(users)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	for login, id := range resolved {
+		userIDs[login] = id
+		usersByID[id] = login
+	}
+
+	for _, login := range users {
+		if _, ok := resolved[login]; !ok {
+			log.Printf("unknown twitch user %s", login)
+		}
+	}
+
+	return userIDs, usersByID, nil
+}
+
+func getenvDefault(key, fallback string) string {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func logRecordingStatus(recordings []RecordingInfo) {
+	if len(recordings) == 0 {
+		log.Printf("recording status: none")
+		return
+	}
+
+	parts := make([]string, 0, len(recordings))
+	for _, rec := range recordings {
+		duration := time.Since(rec.StartedAt).Truncate(time.Second)
+		if rec.StartedAt.IsZero() {
+			duration = 0
+		}
+		parts = append(parts, fmt.Sprintf("%s=%d@%s", rec.User, rec.PID, duration))
+	}
+
+	log.Printf("recording status: %d active (%s)", len(recordings), strings.Join(parts, ", "))
 }

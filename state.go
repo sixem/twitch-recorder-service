@@ -1,10 +1,14 @@
 package main
 
 import (
+	"io"
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"sync"
+	"time"
 )
 
 type UserStatus string
@@ -15,20 +19,56 @@ const (
 )
 
 type Recorder struct {
-	User   string
-	Cmd    *exec.Cmd
-	PID    int
-	Status UserStatus
+	User       string
+	Cmd        *exec.Cmd
+	PID        int
+	Status     UserStatus
+	OutputPath string
+	StartedAt  time.Time
+}
+
+type RecordingInfo struct {
+	User       string
+	PID        int
+	OutputPath string
+	StartedAt  time.Time
+}
+
+type RecordingConfig struct {
+	OutputDir       string
+	SubdirPerUser   bool
+	Quality         string
+	OutputTemplate  string
+	ConfigPath      string
+	TwitchAPIHeader string
 }
 
 type StateManager struct {
 	recorders map[string]*Recorder
+	config    RecordingConfig
 	mu        sync.Mutex
 }
 
-func NewStateManager() *StateManager {
+func NewStateManager(config RecordingConfig) *StateManager {
+	if config.OutputDir == "" {
+		config.OutputDir = defaultRecordDir
+	}
+	if config.Quality == "" {
+		config.Quality = defaultStreamlinkQuality
+	}
+	if config.OutputTemplate == "" {
+		config.OutputTemplate = defaultStreamlinkOutputTemplate
+	}
+	if config.ConfigPath == "" {
+		config.ConfigPath = defaultStreamlinkConfigPath()
+	}
+	config.OutputDir = expandHome(config.OutputDir)
+	config.OutputTemplate = expandHome(config.OutputTemplate)
+	config.ConfigPath = expandHome(config.ConfigPath)
+
 	return &StateManager{
 		recorders: make(map[string]*Recorder),
+		config:    config,
 	}
 }
 
@@ -40,7 +80,38 @@ func (s *StateManager) EnsureRecording(user string) {
 		return
 	}
 
-	cmd := exec.Command("sleep", "999999")
+	outputPath := s.config.OutputTemplate
+	if !filepath.IsAbs(outputPath) {
+		baseDir := s.config.OutputDir
+		if s.config.SubdirPerUser && user != "" {
+			baseDir = filepath.Join(baseDir, user)
+		}
+		if baseDir != "" {
+			outputPath = filepath.Join(baseDir, outputPath)
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
+		log.Printf("failed to create recording dir %s: %v", filepath.Dir(outputPath), err)
+		return
+	}
+
+	args := []string{
+		"--output", outputPath,
+	}
+	if s.config.ConfigPath != "" {
+		args = append(args, "--config", s.config.ConfigPath)
+	}
+	if s.config.TwitchAPIHeader != "" {
+		args = append(args, "--twitch-api-header", s.config.TwitchAPIHeader)
+	}
+	args = append(args,
+		"https://twitch.tv/"+user,
+		s.config.Quality,
+	)
+	cmd := exec.Command("streamlink", args...)
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
 
 	if err := cmd.Start(); err != nil {
 		log.Printf("failed to start recorder for %s: %v", user, err)
@@ -48,17 +119,41 @@ func (s *StateManager) EnsureRecording(user string) {
 	}
 
 	rec := &Recorder{
-		User:   user,
-		Cmd:    cmd,
-		PID:    cmd.Process.Pid,
-		Status: StatusRecording,
+		User:       user,
+		Cmd:        cmd,
+		PID:        cmd.Process.Pid,
+		Status:     StatusRecording,
+		OutputPath: outputPath,
+		StartedAt:  time.Now(),
 	}
 
 	s.recorders[user] = rec
 
-	log.Printf("started recorder for %s (pid=%d)", user, rec.PID)
+	log.Printf("started recorder for %s (pid=%d, output=%s)", user, rec.PID, rec.OutputPath)
 
 	go s.wait(user, cmd)
+}
+
+func (s *StateManager) ActiveRecordings() []RecordingInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make([]RecordingInfo, 0, len(s.recorders))
+	for _, rec := range s.recorders {
+		if rec.Status != StatusRecording {
+			continue
+		}
+		out = append(out, RecordingInfo{
+			User:       rec.User,
+			PID:        rec.PID,
+			OutputPath: rec.OutputPath,
+			StartedAt:  rec.StartedAt,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].User < out[j].User
+	})
+	return out
 }
 
 func (s *StateManager) wait(user string, cmd *exec.Cmd) {

@@ -1,0 +1,17 @@
+[Unit]
+Description=Twitch Recorder Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/twitch-recorder
+ExecStart=/opt/twitch-recorder/twitch-recorder
+Restart=always
+RestartSec=2
+EnvironmentFile=-/etc/twitch-recorder.env
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

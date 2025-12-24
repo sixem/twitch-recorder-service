@@ -23,26 +23,35 @@ func NewUserStore(path string) *UserStore {
 	}
 }
 
-func (u *UserStore) LoadIfChanged() error {
+func (u *UserStore) LoadIfChanged() (bool, error) {
 	info, err := os.Stat(u.path)
 	if err != nil {
 		if os.IsNotExist(err) {
+			u.mu.RLock()
+			wasEmpty := len(u.users) == 0
+			prevMod := u.modTime
+			u.mu.RUnlock()
+
+			if wasEmpty && prevMod.IsZero() {
+				return false, nil
+			}
+
 			u.mu.Lock()
 			u.users = make(map[string]struct{})
 			u.modTime = time.Time{}
 			u.mu.Unlock()
-			return nil
+			return true, nil
 		}
-		return err
+		return false, err
 	}
 
 	if info.ModTime().Equal(u.modTime) {
-		return nil
+		return false, nil
 	}
 
 	file, err := os.Open(u.path)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer file.Close()
 
@@ -51,14 +60,15 @@ func (u *UserStore) LoadIfChanged() error {
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 			continue
 		}
+		line = strings.ToLower(line)
 		newUsers[line] = struct{}{}
 	}
 
 	if err := scanner.Err(); err != nil {
-		return err
+		return false, err
 	}
 
 	u.mu.Lock()
@@ -67,7 +77,7 @@ func (u *UserStore) LoadIfChanged() error {
 	u.mu.Unlock()
 
 	log.Printf("reloaded users.txt (%d users)", len(newUsers))
-	return nil
+	return true, nil
 }
 
 func (u *UserStore) Users() []string {
