@@ -51,7 +51,7 @@ func main() {
 	}
 
 	userTick := time.NewTicker(10 * time.Second)
-	pollTick := time.NewTicker(60 * time.Second)
+	pollTick := time.NewTicker(appConfig.PollInterval)
 	defer userTick.Stop()
 	defer pollTick.Stop()
 

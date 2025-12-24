@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type AppConfig struct {
 	RecordDir                 string
 	RecordSubdirPerUser       bool
+	PollInterval              time.Duration
 	StreamlinkQuality         string
 	StreamlinkOutputTemplate  string
 	StreamlinkConfigPath      string
@@ -21,6 +23,7 @@ type AppConfig struct {
 const (
 	defaultRecordDir                = "recordings"
 	defaultRecordSubdirPerUser      = true
+	defaultPollInterval             = 60 * time.Second
 	defaultStreamlinkQuality        = "best"
 	defaultStreamlinkOutputTemplate = "{id}-{time:%Y%m%d%H%M%S}.ts"
 )
@@ -28,6 +31,7 @@ const (
 func LoadConfig(path string) (AppConfig, error) {
 	cfg := AppConfig{
 		RecordSubdirPerUser: defaultRecordSubdirPerUser,
+		PollInterval:        defaultPollInterval,
 	}
 
 	file, err := os.Open(path)
@@ -64,6 +68,12 @@ func LoadConfig(path string) (AppConfig, error) {
 			cfg.RecordSubdirPerUser = parsed
 		case "streamlink_quality":
 			cfg.StreamlinkQuality = value
+		case "poll_interval":
+			parsed, err := parseDurationValue(value)
+			if err != nil {
+				return cfg, fmt.Errorf("config %s:%d: invalid poll_interval: %w", path, lineNum, err)
+			}
+			cfg.PollInterval = parsed
 		case "streamlink_output_template":
 			cfg.StreamlinkOutputTemplate = value
 		case "streamlink_config_path":
@@ -95,6 +105,13 @@ func applyEnvOverrides(cfg *AppConfig) error {
 	}
 	if value := strings.TrimSpace(os.Getenv("TWITCH_STREAM_QUALITY")); value != "" {
 		cfg.StreamlinkQuality = value
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_POLL_INTERVAL")); value != "" {
+		parsed, err := parseDurationValue(value)
+		if err != nil {
+			return fmt.Errorf("env TWITCH_POLL_INTERVAL: %w", err)
+		}
+		cfg.PollInterval = parsed
 	}
 	if value := strings.TrimSpace(os.Getenv("STREAMLINK_OUTPUT_TEMPLATE")); value != "" {
 		cfg.StreamlinkOutputTemplate = value
@@ -159,6 +176,17 @@ func parseBoolValue(value string) (bool, error) {
 	parsed, err := strconv.ParseBool(strings.TrimSpace(value))
 	if err != nil {
 		return false, fmt.Errorf("expected true/false")
+	}
+	return parsed, nil
+}
+
+func parseDurationValue(value string) (time.Duration, error) {
+	parsed, err := time.ParseDuration(strings.TrimSpace(value))
+	if err != nil {
+		return 0, fmt.Errorf("expected duration like 30s or 2m")
+	}
+	if parsed <= 0 {
+		return 0, fmt.Errorf("must be greater than 0")
 	}
 	return parsed, nil
 }

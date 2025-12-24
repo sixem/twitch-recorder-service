@@ -4,32 +4,36 @@ A lightweight script that automatically records Twitch streams (using **Streamli
 
 This is intended to be ran as a continous `systemd` service.
 
-## What it does
+## :grey_question: What it does
 
 * Monitors a list of usernames
 * Periodically polls live status via the API
 * Starts recording with **streamlink** _when_ a user goes live
 * Stops automatically when the stream ends
 
-## Requirements
+## :ledger: Requirements
 
 * Go (binary-building)
 * [Streamlink](https://github.com/streamlink/streamlink) installed and available in `PATH`
 * Twitch API key
 
+A Twitch API key can easily be created at [dev.twitch.tv/console](https://dev.twitch.tv/console).
+
+You can use a dummy redirect URL for the Twitch application, e.g.: `http://localhost/`, as it's not actually required to be set up for simple API queries. Once created, keep note of the client ID and the secret.
+
 Some **environment variables** are also required to be set, mainly in order to read API keys:
 
-**Required:**
+Required:
 
 * `TWITCH_CLIENT_ID`
 * `TWITCH_CLIENT_SECRET`
 
-**Optional:**
+Optional:
 
-* `TWITCH_RECORD_DIR` (default: _recordings_)
-* `TWITCH_STREAM_QUALITY` (default: _best_)
+* `TWITCH_RECORD_DIR` (default: `recordings`)
+* `TWITCH_STREAM_QUALITY` (default: `best`)
 
-## Build and run manually
+## :hammer: Build and run manually
 
 For simple testing, running within **tmux** or similar.
 
@@ -40,7 +44,7 @@ go build -o twitch-recorder .
 ./twitch-recorder
 ```
 
-## Run as a system service (systemd)
+## :gear: Run as a system service (systemd)
 
 If running a generic `systemd` installation, you can try using the setup script, which should automatically build and configure the service:
 
