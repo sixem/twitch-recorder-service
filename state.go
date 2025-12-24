@@ -81,7 +81,11 @@ func (s *StateManager) StopAll() {
 	defer s.mu.Unlock()
 
 	for user, rec := range s.recorders {
+		if rec.Cmd.Process == nil {
+			continue
+		}
+
 		log.Printf("stopping recorder for %s (pid=%d)", user, rec.PID)
-		rec.Cmd.Process.Signal(os.Interrupt)
+		_ = rec.Cmd.Process.Signal(os.Interrupt)
 	}
 }
