@@ -54,6 +54,8 @@ If running a generic `systemd` installation, you can try using the setup script,
 # ./setup.sh --dir /opt/twitch-recorder --env-file /etc/twitch-recorder.env --force
 ```
 
+If you want to later update the script, simply pulling from source and running the setup script again should suffice.
+
 #### ... Or to manually set it up as a service:
 
 1. First, build the binary: `go build -o twitch-recorder .`
