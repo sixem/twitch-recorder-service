@@ -59,7 +59,7 @@ func main() {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 
-	log.Println("twitch-recorder started")
+	log.Printf("twitch-recorder (%s) started", Version)
 
 	for {
 		select {
