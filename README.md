@@ -1,37 +1,55 @@
-# Twitch Recorder Service
+# Twitch Recorder
 
 A lightweight script that automatically records Twitch streams (using **Streamlink**) when users go live.
 
-This is intended to be ran as a continous `systemd` service.
+This script is intended to be a personal and easy-to-use alternative to more general recorders. It can simply be ran as a continous `systemd` service, and its minimalistic nature means you only need to maintain a simple userlist.
 
-## :grey_question: What it does
+## :grey_question: What does it do?
 
 * Monitors a list of usernames
 * Periodically polls live status via the API
 * Starts recording with **streamlink** _when_ a user goes live
 * Stops automatically when the stream ends
 
-## :ledger: Requirements
+## :memo: Requirements
 
 * Go (binary-building)
 * [Streamlink](https://github.com/streamlink/streamlink) installed and available in `PATH`
 * Twitch API key
 
-A Twitch API key can easily be created at [dev.twitch.tv/console](https://dev.twitch.tv/console).
+A Twitch API key can easily be created at [dev.twitch.tv/console](https://dev.twitch.tv/console)
 
 You can use a dummy redirect URL for the Twitch application, e.g.: `http://localhost/`, as it's not actually required to be set up for simple API queries. Once created, keep note of the client ID and the secret.
 
-Some **environment variables** are also required to be set, mainly in order to read API keys:
-
-Required:
+These **environment variables** are required to be set in order to read the API keys:
 
 * `TWITCH_CLIENT_ID`
 * `TWITCH_CLIENT_SECRET`
 
-Optional:
+## :gear: Run as a system service (systemd)
 
-* `TWITCH_RECORD_DIR` (default: `recordings`)
-* `TWITCH_STREAM_QUALITY` (default: `best`)
+If running a generic `systemd` installation, you can try using the setup script, which should automatically build and configure the service for you:
+
+```bash
+./setup.sh
+# Or to run it with the recommended values set:
+# ./setup.sh --dir /opt/twitch-recorder --env-file /etc/twitch-recorder.env --force
+```
+
+If you want to later update the script, simply pulling from source and running the setup script again (allowing a restart) should suffice.
+
+#### ... Or to manually set it up as a service:
+
+- First, build the binary: `go build -o twitch-recorder .`
+- Copy the binary, `users.txt` and optional config file to a permanent directory. (e.g.: `/opt/twitch-recorder/`)
+
+And to actually enable it as a service:
+
+- Edit `twitch-recorder.service` to match your setup, as it'll assume `/opt/twitch-recorder` as the default location.
+- Copy `twitch-recorder.service` into `/etc/systemd/system/`
+- Create the `.env` file (as defined in the service file) with the required API key and secret
+- Reload the daemon: `systemctl daemon-reload`
+- Enable the service: `systemctl enable --now twitch-recorder`
 
 ## :hammer: Build and run manually
 
@@ -43,38 +61,6 @@ Note that the environment variables will still need to be present here, for exam
 go build -o twitch-recorder .
 ./twitch-recorder
 ```
-
-## :gear: Run as a system service (systemd)
-
-If running a generic `systemd` installation, you can try using the setup script, which should automatically build and configure the service:
-
-```bash
-./setup.sh
-# Or to run it with the recommended values set:
-# ./setup.sh --dir /opt/twitch-recorder --env-file /etc/twitch-recorder.env --force
-```
-
-If you want to later update the script, simply pulling from source and running the setup script again should suffice.
-
-#### ... Or to manually set it up as a service:
-
-1. First, build the binary: `go build -o twitch-recorder .`
-2. Copy the binary, `users.txt` and optional config file to a permanent directory. (e.g.: `/opt/twitch-recorder/`)
-
-And to actually enable it as a service:
-
-1. Edit `twitch-recorder.service` to match your setup, as it'll assume `/opt/twitch-recorder` as the default location.
-2. Copy `twitch-recorder.service` into `/etc/systemd/system/`
-3. Create the `.env` file with the required API key and secret
-4. Reload daemon: `systemctl daemon-reload`
-5. Enable it as a service: `systemctl enable --now twitch-recorder`
-
-Once set up as a `systemd` script, it should:
-
-* Start the service automatically on boot
-* Changes to `users.txt` will be picked up automatically
-* When a stream goes live, recording will start
-* When the stream ends, recording will stop
 
 ## Contributions
 
