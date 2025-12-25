@@ -1,17 +1,17 @@
-# Twitch Recorder
+# Twitch Recorder Service
 
 A lightweight script that automatically records Twitch streams (using **Streamlink**) when users go live.
 
 This script is intended to be a personal and easy-to-use alternative to more general recorders. It can simply be ran as a continous `systemd` service, and its minimalistic nature means you only need to maintain a simple userlist.
 
-## :grey_question: What does it do?
+## What does it do?
 
 * Monitors a list of usernames
 * Periodically polls live status via the API
 * Starts recording with **streamlink** _when_ a user goes live
 * Stops automatically when the stream ends
 
-## :memo: Requirements
+## :page_facing_up: Requirements
 
 * Go (binary-building)
 * [Streamlink](https://github.com/streamlink/streamlink) installed and available in `PATH`
@@ -26,7 +26,7 @@ These **environment variables** are required to be set in order to read the API 
 * `TWITCH_CLIENT_ID`
 * `TWITCH_CLIENT_SECRET`
 
-## :gear: Run as a system service (systemd)
+## :gear: Run as a systemd service (recommended)
 
 If running a generic `systemd` installation, you can try using the setup script, which should automatically build and configure the service for you:
 
@@ -55,13 +55,13 @@ And to actually enable it as a service:
 
 For simple testing, running within **tmux** or similar.
 
-Note that the environment variables will still need to be present here, for example in an `.env` file.
+Do note that the environment variables still need to be present here, for example in an `.env` file.
 
 ```bash
 go build -o twitch-recorder .
 ./twitch-recorder
 ```
 
-## Contributions
+## :speech_balloon: Contributions
 
 Any suggestions or improvements are welcome.
