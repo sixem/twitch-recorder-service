@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +17,23 @@ const (
 	twitchOAuthURL = "https://id.twitch.tv/oauth2/token"
 	twitchHelixURL = "https://api.twitch.tv/helix"
 )
+
+type TwitchUser struct {
+	ID          string
+	Login       string
+	DisplayName string
+}
+
+type TwitchStream struct {
+	ID        string
+	UserID    string
+	UserLogin string
+	UserName  string
+	GameID    string
+	GameName  string
+	Title     string
+	StartedAt time.Time
+}
 
 type TwitchClient struct {
 	clientID     string
@@ -37,8 +55,8 @@ func NewTwitchClient(clientID, clientSecret string) *TwitchClient {
 	}
 }
 
-func (c *TwitchClient) ResolveUsers(logins []string) (map[string]string, error) {
-	result := make(map[string]string)
+func (c *TwitchClient) ResolveUsers(logins []string) (map[string]TwitchUser, error) {
+	result := make(map[string]TwitchUser)
 	if len(logins) == 0 {
 		return result, nil
 	}
@@ -56,8 +74,9 @@ func (c *TwitchClient) ResolveUsers(logins []string) (map[string]string, error) 
 
 		var payload struct {
 			Data []struct {
-				ID    string `json:"id"`
-				Login string `json:"login"`
+				ID          string `json:"id"`
+				Login       string `json:"login"`
+				DisplayName string `json:"display_name"`
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(body, &payload); err != nil {
@@ -65,15 +84,19 @@ func (c *TwitchClient) ResolveUsers(logins []string) (map[string]string, error) 
 		}
 
 		for _, user := range payload.Data {
-			result[user.Login] = user.ID
+			result[user.Login] = TwitchUser{
+				ID:          user.ID,
+				Login:       user.Login,
+				DisplayName: user.DisplayName,
+			}
 		}
 	}
 
 	return result, nil
 }
 
-func (c *TwitchClient) GetLiveUsers(userIDs []string) (map[string]struct{}, error) {
-	live := make(map[string]struct{})
+func (c *TwitchClient) GetLiveStreams(userIDs []string) (map[string]TwitchStream, error) {
+	live := make(map[string]TwitchStream)
 	if len(userIDs) == 0 {
 		return live, nil
 	}
@@ -91,7 +114,14 @@ func (c *TwitchClient) GetLiveUsers(userIDs []string) (map[string]struct{}, erro
 
 		var payload struct {
 			Data []struct {
-				UserID string `json:"user_id"`
+				ID        string `json:"id"`
+				UserID    string `json:"user_id"`
+				UserLogin string `json:"user_login"`
+				UserName  string `json:"user_name"`
+				GameID    string `json:"game_id"`
+				GameName  string `json:"game_name"`
+				Title     string `json:"title"`
+				StartedAt string `json:"started_at"`
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(body, &payload); err != nil {
@@ -99,7 +129,25 @@ func (c *TwitchClient) GetLiveUsers(userIDs []string) (map[string]struct{}, erro
 		}
 
 		for _, stream := range payload.Data {
-			live[stream.UserID] = struct{}{}
+			startedAt := time.Time{}
+			if stream.StartedAt != "" {
+				parsed, err := time.Parse(time.RFC3339Nano, stream.StartedAt)
+				if err != nil {
+					log.Printf("invalid stream started_at for %s: %v", stream.UserID, err)
+				} else {
+					startedAt = parsed
+				}
+			}
+			live[stream.UserID] = TwitchStream{
+				ID:        stream.ID,
+				UserID:    stream.UserID,
+				UserLogin: stream.UserLogin,
+				UserName:  stream.UserName,
+				GameID:    stream.GameID,
+				GameName:  stream.GameName,
+				Title:     stream.Title,
+				StartedAt: startedAt,
+			}
 		}
 	}
 

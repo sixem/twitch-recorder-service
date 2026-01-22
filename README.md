@@ -26,6 +26,11 @@ These **environment variables** are required to be set in order to read the API 
 * `TWITCH_CLIENT_ID`
 * `TWITCH_CLIENT_SECRET`
 
+## :gear: Configuration
+
+Configuration is read from `twitch-recorder.conf`. See `CONFIG.md` for options.
+Recording filenames are controlled by the `streamlink_output_template` setting; see `TEMPLATES.md` for supported tokens.
+
 ## :gear: Run as a systemd service (recommended)
 
 If running a generic `systemd` installation, you can try using the setup script, which should automatically build and configure the service for you:

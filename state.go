@@ -1,12 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -72,22 +74,22 @@ func NewStateManager(config RecordingConfig) *StateManager {
 	}
 }
 
-func (s *StateManager) EnsureRecording(user string) {
+func (s *StateManager) EnsureRecording(user TwitchUser, stream TwitchStream) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if rec, ok := s.recorders[user]; ok && rec.Status == StatusRecording {
+	if rec, ok := s.recorders[user.Login]; ok && rec.Status == StatusRecording {
 		return
 	}
 
-	outputPath := s.config.OutputTemplate
-	if !filepath.IsAbs(outputPath) {
-		baseDir := s.config.OutputDir
-		if s.config.SubdirPerUser && user != "" {
-			baseDir = filepath.Join(baseDir, user)
-		}
-		if baseDir != "" {
-			outputPath = filepath.Join(baseDir, outputPath)
+	recordedAt := time.Now()
+	outputPath, err := s.resolveOutputPath(user, stream, recordedAt, s.config.OutputTemplate)
+	if err != nil {
+		log.Printf("invalid output template %q: %v", s.config.OutputTemplate, err)
+		outputPath, err = s.resolveOutputPath(user, stream, recordedAt, defaultStreamlinkOutputTemplate)
+		if err != nil {
+			log.Printf("failed to resolve fallback template: %v", err)
+			return
 		}
 	}
 
@@ -106,7 +108,7 @@ func (s *StateManager) EnsureRecording(user string) {
 		args = append(args, "--twitch-api-header", s.config.TwitchAPIHeader)
 	}
 	args = append(args,
-		"https://twitch.tv/"+user,
+		"https://twitch.tv/"+user.Login,
 		s.config.Quality,
 	)
 	cmd := exec.Command("streamlink", args...)
@@ -114,24 +116,54 @@ func (s *StateManager) EnsureRecording(user string) {
 	cmd.Stderr = io.Discard
 
 	if err := cmd.Start(); err != nil {
-		log.Printf("failed to start recorder for %s: %v", user, err)
+		log.Printf("failed to start recorder for %s: %v", user.Login, err)
 		return
 	}
 
 	rec := &Recorder{
-		User:       user,
+		User:       user.Login,
 		Cmd:        cmd,
 		PID:        cmd.Process.Pid,
 		Status:     StatusRecording,
 		OutputPath: outputPath,
-		StartedAt:  time.Now(),
+		StartedAt:  recordedAt,
 	}
 
-	s.recorders[user] = rec
+	s.recorders[user.Login] = rec
 
-	log.Printf("started recorder for %s (pid=%d, output=%s)", user, rec.PID, rec.OutputPath)
+	log.Printf("started recorder for %s (pid=%d, output=%s)", user.Login, rec.PID, rec.OutputPath)
 
-	go s.wait(user, cmd)
+	go s.wait(user.Login, cmd)
+}
+
+func (s *StateManager) resolveOutputPath(user TwitchUser, stream TwitchStream, recordedAt time.Time, template string) (string, error) {
+	expanded, err := ExpandFilenameTemplate(template, TemplateContext{
+		User:       user,
+		Stream:     stream,
+		RecordedAt: recordedAt,
+		Quality:    s.config.Quality,
+	})
+	if err != nil {
+		return "", err
+	}
+	expanded = strings.TrimSpace(expanded)
+	if expanded == "" {
+		return "", fmt.Errorf("template expanded to empty path")
+	}
+
+	outputPath := expanded
+	if !filepath.IsAbs(outputPath) {
+		baseDir := s.config.OutputDir
+		if s.config.SubdirPerUser && user.Login != "" {
+			baseDir = filepath.Join(baseDir, user.Login)
+		}
+		if baseDir != "" {
+			outputPath = filepath.Join(baseDir, outputPath)
+		}
+	}
+
+	outputPath = ensureExtension(outputPath, ".ts")
+	return outputPath, nil
 }
 
 func (s *StateManager) ActiveRecordings() []RecordingInfo {

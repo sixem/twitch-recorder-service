@@ -25,7 +25,7 @@ const (
 	defaultRecordSubdirPerUser      = true
 	defaultPollInterval             = 60 * time.Second
 	defaultStreamlinkQuality        = "best"
-	defaultStreamlinkOutputTemplate = "{id}-{time:%Y%m%d%H%M%S}.ts"
+	defaultStreamlinkOutputTemplate = "{user}-{time:%Y%m%d%H%M%S}"
 )
 
 func LoadConfig(path string) (AppConfig, error) {

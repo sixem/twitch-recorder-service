@@ -45,7 +45,7 @@ func main() {
 		log.Printf("error loading users: %v", err)
 	}
 
-	userIDs, usersByID, err := refreshUserCache(twitch, store.Users())
+	usersByLogin, usersByID, err := refreshUserCache(twitch, store.Users())
 	if err != nil {
 		log.Printf("error resolving users: %v", err)
 	}
@@ -70,22 +70,22 @@ func main() {
 				continue
 			}
 			if changed {
-				nextIDs, nextUsersByID, err := refreshUserCache(twitch, store.Users())
+				nextUsersByLogin, nextUsersByID, err := refreshUserCache(twitch, store.Users())
 				if err != nil {
 					log.Printf("error resolving users: %v", err)
 					continue
 				}
-				for user := range userIDs {
-					if _, ok := nextIDs[user]; !ok {
+				for user := range usersByLogin {
+					if _, ok := nextUsersByLogin[user]; !ok {
 						state.StopRecording(user)
 					}
 				}
-				userIDs = nextIDs
+				usersByLogin = nextUsersByLogin
 				usersByID = nextUsersByID
 			}
 
 		case <-pollTick.C:
-			log.Printf("poll tick (%d users)", len(userIDs))
+			log.Printf("poll tick (%d users)", len(usersByLogin))
 
 			recordings := state.ActiveRecordings()
 			logRecordingStatus(recordings)
@@ -95,29 +95,29 @@ func main() {
 				recordingUsers[rec.User] = struct{}{}
 			}
 
-			idsToCheck := make([]string, 0, len(userIDs))
-			for user, id := range userIDs {
+			idsToCheck := make([]string, 0, len(usersByLogin))
+			for user, info := range usersByLogin {
 				if _, ok := recordingUsers[user]; ok {
 					continue
 				}
-				idsToCheck = append(idsToCheck, id)
+				idsToCheck = append(idsToCheck, info.ID)
 			}
 			if len(idsToCheck) == 0 {
 				continue
 			}
 
-			liveIDs, err := twitch.GetLiveUsers(idsToCheck)
+			liveStreams, err := twitch.GetLiveStreams(idsToCheck)
 			if err != nil {
-				log.Printf("error checking live users: %v", err)
+				log.Printf("error checking live streams: %v", err)
 				continue
 			}
 
-			for id := range liveIDs {
+			for id, stream := range liveStreams {
 				user, ok := usersByID[id]
 				if !ok {
 					continue
 				}
-				state.EnsureRecording(user)
+				state.EnsureRecording(user, stream)
 			}
 
 		case sig := <-sigCh:
@@ -133,12 +133,12 @@ func main() {
 	}
 }
 
-func refreshUserCache(client *TwitchClient, users []string) (map[string]string, map[string]string, error) {
-	userIDs := make(map[string]string)
-	usersByID := make(map[string]string)
+func refreshUserCache(client *TwitchClient, users []string) (map[string]TwitchUser, map[string]TwitchUser, error) {
+	usersByLogin := make(map[string]TwitchUser)
+	usersByID := make(map[string]TwitchUser)
 
 	if len(users) == 0 {
-		return userIDs, usersByID, nil
+		return usersByLogin, usersByID, nil
 	}
 
 	resolved, err := client.ResolveUsers(users)
@@ -146,9 +146,11 @@ func refreshUserCache(client *TwitchClient, users []string) (map[string]string, 
 		return nil, nil, err
 	}
 
-	for login, id := range resolved {
-		userIDs[login] = id
-		usersByID[id] = login
+	for login, user := range resolved {
+		usersByLogin[login] = user
+		if user.ID != "" {
+			usersByID[user.ID] = user
+		}
 	}
 
 	for _, login := range users {
@@ -157,7 +159,7 @@ func refreshUserCache(client *TwitchClient, users []string) (map[string]string, 
 		}
 	}
 
-	return userIDs, usersByID, nil
+	return usersByLogin, usersByID, nil
 }
 
 func getenvDefault(key, fallback string) string {
