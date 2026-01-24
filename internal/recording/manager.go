@@ -52,7 +52,7 @@ func (s *StateManager) EnsureRecording(user twitch.TwitchUser, stream twitch.Twi
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if rec, ok := s.recorders[user.Login]; ok && rec.Status == StatusRecording {
+	if rec, ok := s.recorders[user.Login]; ok && (rec.Status == StatusRecording || rec.Status == StatusPostProcessing) {
 		return
 	}
 
@@ -117,7 +117,7 @@ func (s *StateManager) ActiveRecordings() []RecordingInfo {
 
 	out := make([]RecordingInfo, 0, len(s.recorders))
 	for _, rec := range s.recorders {
-		if rec.Status != StatusRecording {
+		if rec.Status != StatusRecording && rec.Status != StatusPostProcessing {
 			continue
 		}
 		out = append(out, RecordingInfo{
@@ -125,6 +125,7 @@ func (s *StateManager) ActiveRecordings() []RecordingInfo {
 			PID:        rec.PID,
 			OutputPath: rec.OutputPath,
 			StartedAt:  rec.StartedAt,
+			Status:     rec.Status,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -173,6 +174,12 @@ func (s *StateManager) wait(user string, cmd *exec.Cmd) {
 		log.Printf("recorder for %s exited with error: %v", user, err)
 	} else {
 		log.Printf("recorder for %s exited normally", user)
+	}
+
+	if rec != nil && s.config.PostProcessEnabled {
+		s.mu.Lock()
+		rec.Status = StatusPostProcessing
+		s.mu.Unlock()
 	}
 
 	s.postProcessRecording(rec)

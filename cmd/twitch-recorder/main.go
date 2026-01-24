@@ -194,7 +194,7 @@ func logRecordingStatus(recordings []recording.RecordingInfo) {
 		if rec.StartedAt.IsZero() {
 			duration = 0
 		}
-		parts = append(parts, fmt.Sprintf("%s=%d@%s", rec.User, rec.PID, duration))
+		parts = append(parts, fmt.Sprintf("%s=%d@%s:%s", rec.User, rec.PID, duration, rec.Status))
 	}
 
 	log.Printf("recording status: %d active (%s)", len(recordings), strings.Join(parts, ", "))

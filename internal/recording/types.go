@@ -15,6 +15,8 @@ const (
 	StatusOffline UserStatus = "offline"
 	// StatusRecording means a streamlink process is active.
 	StatusRecording UserStatus = "recording"
+	// StatusPostProcessing means the recording finished and ffmpeg remux is running.
+	StatusPostProcessing UserStatus = "postprocess"
 )
 
 // Recorder tracks a single streamlink process and its output.
@@ -33,6 +35,7 @@ type RecordingInfo struct {
 	PID        int
 	OutputPath string
 	StartedAt  time.Time
+	Status     UserStatus
 }
 
 // Config holds runtime recording behavior.
