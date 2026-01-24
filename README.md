@@ -15,6 +15,7 @@ This script is intended to be a personal and easy-to-use alternative to more gen
 
 * Go (binary-building)
 * [Streamlink](https://github.com/streamlink/streamlink) installed and available in `PATH`
+* [FFmpeg](https://ffmpeg.org/) (optional, for post-processing)
 * Twitch API key
 
 A Twitch API key can easily be created at [dev.twitch.tv/console](https://dev.twitch.tv/console)
@@ -28,7 +29,7 @@ These **environment variables** are required to be set in order to read the API 
 
 ## :gear: Configuration
 
-Configuration is read from `twitch-recorder.conf`. See `CONFIG.md` for options.
+Configuration is read from `twitch-recorder.conf`. See `CONFIG.md` for options, including optional post-processing via `ffmpeg`.
 Recording filenames are controlled by the `streamlink_output_template` setting; see `TEMPLATES.md` for supported tokens.
 
 ## :gear: Run as a systemd service (recommended)

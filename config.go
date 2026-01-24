@@ -18,6 +18,9 @@ type AppConfig struct {
 	StreamlinkOutputTemplate  string
 	StreamlinkConfigPath      string
 	StreamlinkTwitchAPIHeader string
+	PostProcessEnabled        bool
+	PostProcessFormat         string
+	FFmpegPath                string
 }
 
 const (
@@ -26,12 +29,14 @@ const (
 	defaultPollInterval             = 60 * time.Second
 	defaultStreamlinkQuality        = "best"
 	defaultStreamlinkOutputTemplate = "{user}-{time:%Y%m%d%H%M%S}"
+	defaultPostProcessFormat        = "mp4"
 )
 
 func LoadConfig(path string) (AppConfig, error) {
 	cfg := AppConfig{
 		RecordSubdirPerUser: defaultRecordSubdirPerUser,
 		PollInterval:        defaultPollInterval,
+		PostProcessFormat:   defaultPostProcessFormat,
 	}
 
 	file, err := os.Open(path)
@@ -80,6 +85,16 @@ func LoadConfig(path string) (AppConfig, error) {
 			cfg.StreamlinkConfigPath = value
 		case "streamlink_twitch_api_header":
 			cfg.StreamlinkTwitchAPIHeader = value
+		case "postprocess_enabled":
+			parsed, err := parseBoolValue(value)
+			if err != nil {
+				return cfg, fmt.Errorf("config %s:%d: invalid postprocess_enabled: %w", path, lineNum, err)
+			}
+			cfg.PostProcessEnabled = parsed
+		case "postprocess_format":
+			cfg.PostProcessFormat = value
+		case "ffmpeg_path":
+			cfg.FFmpegPath = value
 		default:
 			return cfg, fmt.Errorf("config %s:%d: unknown key %q", path, lineNum, key)
 		}
@@ -121,6 +136,19 @@ func applyEnvOverrides(cfg *AppConfig) error {
 	}
 	if value := strings.TrimSpace(os.Getenv("STREAMLINK_TWITCH_API_HEADER")); value != "" {
 		cfg.StreamlinkTwitchAPIHeader = value
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_POSTPROCESS_ENABLED")); value != "" {
+		parsed, err := parseBoolValue(value)
+		if err != nil {
+			return fmt.Errorf("env TWITCH_POSTPROCESS_ENABLED: %w", err)
+		}
+		cfg.PostProcessEnabled = parsed
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_POSTPROCESS_FORMAT")); value != "" {
+		cfg.PostProcessFormat = value
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_FFMPEG_PATH")); value != "" {
+		cfg.FFmpegPath = value
 	}
 	return nil
 }

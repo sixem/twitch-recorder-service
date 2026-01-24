@@ -40,3 +40,20 @@ This service reads the `twitch-recorder.conf` from its directory (default: `/opt
 
 * Optional OAuth header for Streamlink
 * Example: `Authorization=OAuth <token>`
+
+### `postprocess_enabled` (bool)
+
+* Enable post-processing via `ffmpeg`
+* Default: `false`
+* The recorder keeps the `.ts` file if `ffmpeg` is missing or the remux fails.
+
+### `postprocess_format` (string)
+
+* Output container/extension for post-processing
+* Default: `mp4`
+* Uses stream copy (no re-encode)
+
+### `ffmpeg_path` (string)
+
+* Optional path to the `ffmpeg` binary
+* Default: unset (uses `PATH`)

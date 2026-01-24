@@ -32,12 +32,15 @@ func main() {
 
 	store := NewUserStore("users.txt")
 	state := NewStateManager(RecordingConfig{
-		OutputDir:       appConfig.RecordDir,
-		SubdirPerUser:   appConfig.RecordSubdirPerUser,
-		Quality:         appConfig.StreamlinkQuality,
-		OutputTemplate:  appConfig.StreamlinkOutputTemplate,
-		ConfigPath:      appConfig.StreamlinkConfigPath,
-		TwitchAPIHeader: appConfig.StreamlinkTwitchAPIHeader,
+		OutputDir:          appConfig.RecordDir,
+		SubdirPerUser:      appConfig.RecordSubdirPerUser,
+		Quality:            appConfig.StreamlinkQuality,
+		OutputTemplate:     appConfig.StreamlinkOutputTemplate,
+		ConfigPath:         appConfig.StreamlinkConfigPath,
+		TwitchAPIHeader:    appConfig.StreamlinkTwitchAPIHeader,
+		PostProcessEnabled: appConfig.PostProcessEnabled,
+		PostProcessFormat:  appConfig.PostProcessFormat,
+		FFmpegPath:         appConfig.FFmpegPath,
 	})
 	twitch := NewTwitchClient(clientID, clientSecret)
 
