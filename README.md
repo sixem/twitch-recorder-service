@@ -29,8 +29,11 @@ These **environment variables** are required to be set in order to read the API 
 
 ## :gear: Configuration
 
-Configuration is read from `twitch-recorder.conf`. See `CONFIG.md` for options, including optional post-processing via `ffmpeg`.
-Recording filenames are controlled by the `streamlink_output_template` setting; see `TEMPLATES.md` for supported tokens.
+Configuration is read from `twitch-recorder.conf`.
+
+See [CONFIG.md](/CONFIG.md) for options, including optional post-processing via `ffmpeg`.
+
+Recording filenames are controlled by the `streamlink_output_template` setting; see [TEMPLATES.md](/TEMPLATES.md) for supported tokens.
 
 ## :gear: Run as a systemd service (recommended)
 

@@ -89,6 +89,13 @@ fi
 build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
 
+# Track whether the service was running before we made changes so we only
+# prompt for a restart in that case (avoids the initial setup prompt).
+service_was_running=0
+if run_root systemctl is-active --quiet twitch-recorder >/dev/null 2>&1; then
+	service_was_running=1
+fi
+
 info "Building twitch-recorder..."
 go build -o "$build_dir/twitch-recorder" . || fail "go build failed"
 
@@ -186,7 +193,7 @@ rm -f "$service_tmp"
 run_root systemctl daemon-reload
 run_root systemctl enable --now twitch-recorder
 
-if run_root systemctl is-active --quiet twitch-recorder; then
+if [[ $service_was_running -eq 1 ]] && run_root systemctl is-active --quiet twitch-recorder; then
 	if [[ -t 0 ]]; then
 		read -r -p "twitch-recorder is running. Restart now? [y/N] " reply
 		case "${reply}" in
