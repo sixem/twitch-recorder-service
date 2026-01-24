@@ -49,7 +49,7 @@ If you want to later update the script, simply pulling from source and running t
 
 #### ... Or to manually set it up as a service:
 
-- First, build the binary: `go build -o twitch-recorder .`
+- First, build the binary: `go build -o twitch-recorder ./cmd/twitch-recorder`
 - Copy the binary, `users.txt` and optional config file to a permanent directory. (e.g.: `/opt/twitch-recorder/`)
 
 And to actually enable it as a service:
@@ -67,7 +67,7 @@ For simple testing, running within **tmux** or similar.
 Do note that the environment variables still need to be present here, for example in an `.env` file.
 
 ```bash
-go build -o twitch-recorder .
+go build -o twitch-recorder ./cmd/twitch-recorder
 ./twitch-recorder
 ```
 

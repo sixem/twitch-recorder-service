@@ -1,8 +1,10 @@
-package main
+package template
 
 import (
 	"testing"
 	"time"
+
+	"twitch-recorder/internal/twitch"
 )
 
 // keepLocalZone makes time.Local deterministic for template formatting tests.
@@ -19,10 +21,10 @@ func TestExpandFilenameTemplateBasic(t *testing.T) {
 	keepLocalZone(t, time.UTC)
 
 	ctx := TemplateContext{
-		User: TwitchUser{
+		User: twitch.TwitchUser{
 			Login: "testuser",
 		},
-		Stream: TwitchStream{
+		Stream: twitch.TwitchStream{
 			ID:    "123456789",
 			Title: "Hello World",
 		},
@@ -90,7 +92,7 @@ func TestSanitizeFilenameValueReservedName(t *testing.T) {
 }
 
 func TestEnsureExtensionReservedName(t *testing.T) {
-	got := ensureExtension("con", "ts")
+	got := EnsureExtension("con", "ts")
 	if got != "_con.ts" {
 		t.Fatalf("expected reserved name to be prefixed, got %q", got)
 	}

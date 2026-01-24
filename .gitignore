@@ -19,6 +19,8 @@
 coverage.*
 *.coverprofile
 profile.cov
+.go-cache/
+.go-mod-cache/
 
 # Dependency directories (remove the comment below to include it)
 # vendor/

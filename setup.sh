@@ -76,7 +76,7 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 
-[[ -f "go.mod" && -f "main.go" ]] || fail "run this script from the repo root"
+[[ -f "go.mod" && -f "cmd/twitch-recorder/main.go" ]] || fail "run this script from the repo root"
 
 require_cmd go
 require_cmd streamlink
@@ -97,7 +97,7 @@ if run_root systemctl is-active --quiet twitch-recorder >/dev/null 2>&1; then
 fi
 
 info "Building twitch-recorder..."
-go build -o "$build_dir/twitch-recorder" . || fail "go build failed"
+go build -o "$build_dir/twitch-recorder" ./cmd/twitch-recorder || fail "go build failed"
 
 info "Installing to $INSTALL_DIR"
 run_root install -d -m 0755 "$INSTALL_DIR"

@@ -1,4 +1,5 @@
-package main
+// Twitch API client and models.
+package twitch
 
 import (
 	"context"
@@ -35,6 +36,7 @@ type TwitchStream struct {
 	StartedAt time.Time
 }
 
+// TwitchClient handles token management and Helix requests.
 type TwitchClient struct {
 	clientID     string
 	clientSecret string
@@ -193,6 +195,7 @@ func (c *TwitchClient) helixGet(ctx context.Context, url string) ([]byte, error)
 	return nil, fmt.Errorf("helix request failed after retry")
 }
 
+// getToken returns a cached token when valid, otherwise it fetches a new one.
 func (c *TwitchClient) getToken(ctx context.Context) (string, error) {
 	c.tokenMu.Lock()
 	defer c.tokenMu.Unlock()
@@ -260,6 +263,7 @@ func (c *TwitchClient) fetchAppToken(ctx context.Context) (string, time.Time, er
 	return payload.AccessToken, expiry, nil
 }
 
+// chunkStrings splits items into batches of size for API requests.
 func chunkStrings(items []string, size int) [][]string {
 	if len(items) == 0 || size <= 0 {
 		return nil
