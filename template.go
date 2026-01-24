@@ -1,3 +1,4 @@
+// Template expansion, sanitization, and filename helpers for recorder output paths.
 package main
 
 import (
@@ -209,6 +210,7 @@ func sanitizeFilenameValue(value string) string {
 		return ""
 	}
 
+	// Collapse whitespace and replace invalid characters to keep filenames portable.
 	var out strings.Builder
 	out.Grow(len(value))
 
@@ -273,6 +275,8 @@ func ensureExtension(path, ext string) string {
 		ext = "." + ext
 	}
 
+	// Strip any existing extension and re-add the requested one, while keeping
+	// Windows-reserved names from becoming invalid filenames.
 	base := strings.TrimSuffix(path, filepath.Ext(path))
 	baseName := filepath.Base(base)
 	if isWindowsReservedName(baseName) {

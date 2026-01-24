@@ -49,3 +49,13 @@ streamlink_output_template={user}/{game}-{title}-{started_at:%Y%m%d}
 ```
 
 If `record_subdir_per_user=true`, templates that include `{user}/...` will create a nested user directory.
+
+## Troubleshooting
+
+If template expansion fails, the recorder logs a warning and falls back to the default template. Common causes include:
+
+- Unknown tokens (for example, `{streamid}` instead of `{stream_id}`).
+- Unsupported strftime directives (only the listed `%` codes are supported).
+- Templates that become empty after sanitization (for example, a title made of only invalid characters).
+
+Sanitization also replaces invalid filename characters with `-`, collapses whitespace, trims trailing punctuation, and prefixes Windows-reserved names with `_`.
