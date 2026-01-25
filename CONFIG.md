@@ -26,8 +26,10 @@ This service reads the `twitch-recorder.conf` from its directory (default: `/opt
 
 ### `streamlink_output_template` (string)
 
-* Output template passed to `streamlink --output`
-* Default: `{id}-{time:%Y%m%d%H%M%S}.ts`
+* Recording filename template expanded by the recorder (not Streamlink)
+* `.ts` is enforced regardless of the extension in the template
+* Default: `{user}-{time:%Y%m%d%H%M%S}`
+* See `TEMPLATES.md` for supported tokens and formatting
 
 ### `streamlink_config_path` (string)
 
@@ -38,3 +40,20 @@ This service reads the `twitch-recorder.conf` from its directory (default: `/opt
 
 * Optional OAuth header for Streamlink
 * Example: `Authorization=OAuth <token>`
+
+### `postprocess_enabled` (bool)
+
+* Enable post-processing via `ffmpeg`
+* Default: `false`
+* The recorder keeps the `.ts` file if `ffmpeg` is missing or the remux fails.
+
+### `postprocess_format` (string)
+
+* Output container/extension for post-processing
+* Default: `mp4`
+* Uses stream copy (no re-encode)
+
+### `ffmpeg_path` (string)
+
+* Optional path to the `ffmpeg` binary
+* Default: unset (uses `PATH`)

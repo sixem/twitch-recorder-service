@@ -1,4 +1,5 @@
-package main
+// User list storage and reload detection.
+package users
 
 import (
 	"bufio"
@@ -9,6 +10,7 @@ import (
 	"time"
 )
 
+// UserStore tracks the user list file and reloads when it changes.
 type UserStore struct {
 	path    string
 	users   map[string]struct{}

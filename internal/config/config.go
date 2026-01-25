@@ -1,4 +1,5 @@
-package main
+// Package config handles loading configuration files and environment overrides.
+package config
 
 import (
 	"bufio"
@@ -10,6 +11,7 @@ import (
 	"time"
 )
 
+// AppConfig stores recorder settings read from config files and environment variables.
 type AppConfig struct {
 	RecordDir                 string
 	RecordSubdirPerUser       bool
@@ -18,21 +20,42 @@ type AppConfig struct {
 	StreamlinkOutputTemplate  string
 	StreamlinkConfigPath      string
 	StreamlinkTwitchAPIHeader string
+	PostProcessEnabled        bool
+	PostProcessFormat         string
+	FFmpegPath                string
 }
 
 const (
-	defaultRecordDir                = "recordings"
-	defaultRecordSubdirPerUser      = true
-	defaultPollInterval             = 60 * time.Second
-	defaultStreamlinkQuality        = "best"
-	defaultStreamlinkOutputTemplate = "{id}-{time:%Y%m%d%H%M%S}.ts"
+	// DefaultRecordDir is the base output directory when none is configured.
+	DefaultRecordDir = "recordings"
+	// DefaultRecordSubdirPerUser creates a per-user subdirectory by default.
+	DefaultRecordSubdirPerUser = true
+	// DefaultPollInterval is the default Twitch polling interval.
+	DefaultPollInterval = 60 * time.Second
+	// DefaultStreamlinkQuality is the default streamlink quality.
+	DefaultStreamlinkQuality = "best"
+	// DefaultStreamlinkOutputTemplate is the default recording filename template.
+	DefaultStreamlinkOutputTemplate = "{user}-{time:%Y%m%d%H%M%S}"
+	// DefaultPostProcessFormat is the default remux container format.
+	DefaultPostProcessFormat = "mp4"
 )
 
-func LoadConfig(path string) (AppConfig, error) {
-	cfg := AppConfig{
-		RecordSubdirPerUser: defaultRecordSubdirPerUser,
-		PollInterval:        defaultPollInterval,
+// DefaultConfig returns the base config with defaults applied.
+func DefaultConfig() AppConfig {
+	return AppConfig{
+		RecordDir:                DefaultRecordDir,
+		RecordSubdirPerUser:      DefaultRecordSubdirPerUser,
+		PollInterval:             DefaultPollInterval,
+		StreamlinkQuality:        DefaultStreamlinkQuality,
+		StreamlinkOutputTemplate: DefaultStreamlinkOutputTemplate,
+		StreamlinkConfigPath:     DefaultStreamlinkConfigPath(),
+		PostProcessFormat:        DefaultPostProcessFormat,
 	}
+}
+
+// LoadConfig reads the config file at path and overlays it on defaults.
+func LoadConfig(path string) (AppConfig, error) {
+	cfg := DefaultConfig()
 
 	file, err := os.Open(path)
 	if err != nil {
@@ -80,6 +103,16 @@ func LoadConfig(path string) (AppConfig, error) {
 			cfg.StreamlinkConfigPath = value
 		case "streamlink_twitch_api_header":
 			cfg.StreamlinkTwitchAPIHeader = value
+		case "postprocess_enabled":
+			parsed, err := parseBoolValue(value)
+			if err != nil {
+				return cfg, fmt.Errorf("config %s:%d: invalid postprocess_enabled: %w", path, lineNum, err)
+			}
+			cfg.PostProcessEnabled = parsed
+		case "postprocess_format":
+			cfg.PostProcessFormat = value
+		case "ffmpeg_path":
+			cfg.FFmpegPath = value
 		default:
 			return cfg, fmt.Errorf("config %s:%d: unknown key %q", path, lineNum, key)
 		}
@@ -92,7 +125,8 @@ func LoadConfig(path string) (AppConfig, error) {
 	return cfg, nil
 }
 
-func applyEnvOverrides(cfg *AppConfig) error {
+// ApplyEnvOverrides updates cfg with TWITCH_* and STREAMLINK_* environment variables.
+func ApplyEnvOverrides(cfg *AppConfig) error {
 	if value := strings.TrimSpace(os.Getenv("TWITCH_RECORD_DIR")); value != "" {
 		cfg.RecordDir = value
 	}
@@ -122,10 +156,24 @@ func applyEnvOverrides(cfg *AppConfig) error {
 	if value := strings.TrimSpace(os.Getenv("STREAMLINK_TWITCH_API_HEADER")); value != "" {
 		cfg.StreamlinkTwitchAPIHeader = value
 	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_POSTPROCESS_ENABLED")); value != "" {
+		parsed, err := parseBoolValue(value)
+		if err != nil {
+			return fmt.Errorf("env TWITCH_POSTPROCESS_ENABLED: %w", err)
+		}
+		cfg.PostProcessEnabled = parsed
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_POSTPROCESS_FORMAT")); value != "" {
+		cfg.PostProcessFormat = value
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_FFMPEG_PATH")); value != "" {
+		cfg.FFmpegPath = value
+	}
 	return nil
 }
 
-func loadEnvFile(path string) error {
+// LoadEnvFile reads KEY=VALUE pairs from a file without overriding existing env vars.
+func LoadEnvFile(path string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -161,6 +209,7 @@ func loadEnvFile(path string) error {
 	return scanner.Err()
 }
 
+// splitKeyValue parses a single key=value line and trims optional quotes.
 func splitKeyValue(line string) (string, string, bool) {
 	parts := strings.SplitN(line, "=", 2)
 	if len(parts) != 2 {
@@ -172,6 +221,7 @@ func splitKeyValue(line string) (string, string, bool) {
 	return key, value, true
 }
 
+// parseBoolValue enforces boolean values for config/env parsing.
 func parseBoolValue(value string) (bool, error) {
 	parsed, err := strconv.ParseBool(strings.TrimSpace(value))
 	if err != nil {
@@ -180,6 +230,7 @@ func parseBoolValue(value string) (bool, error) {
 	return parsed, nil
 }
 
+// parseDurationValue enforces non-zero duration values.
 func parseDurationValue(value string) (time.Duration, error) {
 	parsed, err := time.ParseDuration(strings.TrimSpace(value))
 	if err != nil {
@@ -191,6 +242,7 @@ func parseDurationValue(value string) (time.Duration, error) {
 	return parsed, nil
 }
 
+// trimOptionalQuotes removes a single pair of surrounding quotes.
 func trimOptionalQuotes(value string) string {
 	if len(value) < 2 {
 		return value
@@ -201,7 +253,8 @@ func trimOptionalQuotes(value string) string {
 	return value
 }
 
-func defaultStreamlinkConfigPath() string {
+// DefaultStreamlinkConfigPath resolves the default Streamlink config path.
+func DefaultStreamlinkConfigPath() string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
 		return filepath.Join(xdg, "streamlink", "config")
 	}
@@ -210,25 +263,4 @@ func defaultStreamlinkConfigPath() string {
 		return ""
 	}
 	return filepath.Join(home, ".config", "streamlink", "config")
-}
-
-func expandHome(path string) string {
-	if path == "" {
-		return path
-	}
-	if path == "~" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return path
-		}
-		return home
-	}
-	if strings.HasPrefix(path, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return path
-		}
-		return filepath.Join(home, path[2:])
-	}
-	return path
 }

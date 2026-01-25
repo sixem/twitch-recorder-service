@@ -15,6 +15,7 @@ This script is intended to be a personal and easy-to-use alternative to more gen
 
 * Go (binary-building)
 * [Streamlink](https://github.com/streamlink/streamlink) installed and available in `PATH`
+* [FFmpeg](https://ffmpeg.org/) (optional, for post-processing)
 * Twitch API key
 
 A Twitch API key can easily be created at [dev.twitch.tv/console](https://dev.twitch.tv/console)
@@ -25,6 +26,14 @@ These **environment variables** are required to be set in order to read the API 
 
 * `TWITCH_CLIENT_ID`
 * `TWITCH_CLIENT_SECRET`
+
+## :gear: Configuration
+
+Configuration is read from `twitch-recorder.conf`.
+
+See [CONFIG.md](/CONFIG.md) for options, including optional post-processing via `ffmpeg`.
+
+Recording filenames are controlled by the `streamlink_output_template` setting; see [TEMPLATES.md](/TEMPLATES.md) for supported tokens.
 
 ## :gear: Run as a systemd service (recommended)
 
@@ -40,7 +49,7 @@ If you want to later update the script, simply pulling from source and running t
 
 #### ... Or to manually set it up as a service:
 
-- First, build the binary: `go build -o twitch-recorder .`
+- First, build the binary: `go build -o twitch-recorder ./cmd/twitch-recorder`
 - Copy the binary, `users.txt` and optional config file to a permanent directory. (e.g.: `/opt/twitch-recorder/`)
 
 And to actually enable it as a service:
@@ -58,7 +67,7 @@ For simple testing, running within **tmux** or similar.
 Do note that the environment variables still need to be present here, for example in an `.env` file.
 
 ```bash
-go build -o twitch-recorder .
+go build -o twitch-recorder ./cmd/twitch-recorder
 ./twitch-recorder
 ```
 

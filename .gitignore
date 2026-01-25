@@ -8,6 +8,9 @@
 *.so
 *.dylib
 
+/AGENTS.md
+/twitch-recorder
+
 # Test binary, built with `go test -c`
 *.test
 
@@ -16,6 +19,8 @@
 coverage.*
 *.coverprofile
 profile.cov
+.go-cache/
+.go-mod-cache/
 
 # Dependency directories (remove the comment below to include it)
 # vendor/

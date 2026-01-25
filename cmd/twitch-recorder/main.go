@@ -1,3 +1,4 @@
+// Entrypoint and runtime loop for the Twitch recorder service.
 package main
 
 import (
@@ -8,19 +9,24 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"twitch-recorder/internal/config"
+	"twitch-recorder/internal/recording"
+	"twitch-recorder/internal/twitch"
+	"twitch-recorder/internal/users"
 )
 
 func main() {
-	if err := loadEnvFile(getenvDefault("TWITCH_ENV_FILE", ".env")); err != nil {
+	if err := config.LoadEnvFile(getenvDefault("TWITCH_ENV_FILE", ".env")); err != nil {
 		log.Printf("error loading env file: %v", err)
 	}
 
 	configPath := getenvDefault("TWITCH_RECORDER_CONFIG", "twitch-recorder.conf")
-	appConfig, err := LoadConfig(configPath)
+	appConfig, err := config.LoadConfig(configPath)
 	if err != nil {
 		log.Printf("error loading config: %v", err)
 	}
-	if err := applyEnvOverrides(&appConfig); err != nil {
+	if err := config.ApplyEnvOverrides(&appConfig); err != nil {
 		log.Printf("error applying env overrides: %v", err)
 	}
 
@@ -30,22 +36,25 @@ func main() {
 		log.Fatal("TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET must be set")
 	}
 
-	store := NewUserStore("users.txt")
-	state := NewStateManager(RecordingConfig{
-		OutputDir:       appConfig.RecordDir,
-		SubdirPerUser:   appConfig.RecordSubdirPerUser,
-		Quality:         appConfig.StreamlinkQuality,
-		OutputTemplate:  appConfig.StreamlinkOutputTemplate,
-		ConfigPath:      appConfig.StreamlinkConfigPath,
-		TwitchAPIHeader: appConfig.StreamlinkTwitchAPIHeader,
+	store := users.NewUserStore("users.txt")
+	state := recording.NewStateManager(recording.Config{
+		OutputDir:          appConfig.RecordDir,
+		SubdirPerUser:      appConfig.RecordSubdirPerUser,
+		Quality:            appConfig.StreamlinkQuality,
+		OutputTemplate:     appConfig.StreamlinkOutputTemplate,
+		ConfigPath:         appConfig.StreamlinkConfigPath,
+		TwitchAPIHeader:    appConfig.StreamlinkTwitchAPIHeader,
+		PostProcessEnabled: appConfig.PostProcessEnabled,
+		PostProcessFormat:  appConfig.PostProcessFormat,
+		FFmpegPath:         appConfig.FFmpegPath,
 	})
-	twitch := NewTwitchClient(clientID, clientSecret)
+	twitchClient := twitch.NewTwitchClient(clientID, clientSecret)
 
 	if _, err := store.LoadIfChanged(); err != nil {
 		log.Printf("error loading users: %v", err)
 	}
 
-	userIDs, usersByID, err := refreshUserCache(twitch, store.Users())
+	usersByLogin, usersByID, err := refreshUserCache(twitchClient, store.Users())
 	if err != nil {
 		log.Printf("error resolving users: %v", err)
 	}
@@ -70,22 +79,22 @@ func main() {
 				continue
 			}
 			if changed {
-				nextIDs, nextUsersByID, err := refreshUserCache(twitch, store.Users())
+				nextUsersByLogin, nextUsersByID, err := refreshUserCache(twitchClient, store.Users())
 				if err != nil {
 					log.Printf("error resolving users: %v", err)
 					continue
 				}
-				for user := range userIDs {
-					if _, ok := nextIDs[user]; !ok {
+				for user := range usersByLogin {
+					if _, ok := nextUsersByLogin[user]; !ok {
 						state.StopRecording(user)
 					}
 				}
-				userIDs = nextIDs
+				usersByLogin = nextUsersByLogin
 				usersByID = nextUsersByID
 			}
 
 		case <-pollTick.C:
-			log.Printf("poll tick (%d users)", len(userIDs))
+			log.Printf("poll tick (%d users)", len(usersByLogin))
 
 			recordings := state.ActiveRecordings()
 			logRecordingStatus(recordings)
@@ -95,29 +104,29 @@ func main() {
 				recordingUsers[rec.User] = struct{}{}
 			}
 
-			idsToCheck := make([]string, 0, len(userIDs))
-			for user, id := range userIDs {
+			idsToCheck := make([]string, 0, len(usersByLogin))
+			for user, info := range usersByLogin {
 				if _, ok := recordingUsers[user]; ok {
 					continue
 				}
-				idsToCheck = append(idsToCheck, id)
+				idsToCheck = append(idsToCheck, info.ID)
 			}
 			if len(idsToCheck) == 0 {
 				continue
 			}
 
-			liveIDs, err := twitch.GetLiveUsers(idsToCheck)
+			liveStreams, err := twitchClient.GetLiveStreams(idsToCheck)
 			if err != nil {
-				log.Printf("error checking live users: %v", err)
+				log.Printf("error checking live streams: %v", err)
 				continue
 			}
 
-			for id := range liveIDs {
+			for id, stream := range liveStreams {
 				user, ok := usersByID[id]
 				if !ok {
 					continue
 				}
-				state.EnsureRecording(user)
+				state.EnsureRecording(user, stream)
 			}
 
 		case sig := <-sigCh:
@@ -133,12 +142,13 @@ func main() {
 	}
 }
 
-func refreshUserCache(client *TwitchClient, users []string) (map[string]string, map[string]string, error) {
-	userIDs := make(map[string]string)
-	usersByID := make(map[string]string)
+// refreshUserCache maps login names and IDs for the current user list.
+func refreshUserCache(client *twitch.TwitchClient, users []string) (map[string]twitch.TwitchUser, map[string]twitch.TwitchUser, error) {
+	usersByLogin := make(map[string]twitch.TwitchUser)
+	usersByID := make(map[string]twitch.TwitchUser)
 
 	if len(users) == 0 {
-		return userIDs, usersByID, nil
+		return usersByLogin, usersByID, nil
 	}
 
 	resolved, err := client.ResolveUsers(users)
@@ -146,9 +156,11 @@ func refreshUserCache(client *TwitchClient, users []string) (map[string]string, 
 		return nil, nil, err
 	}
 
-	for login, id := range resolved {
-		userIDs[login] = id
-		usersByID[id] = login
+	for login, user := range resolved {
+		usersByLogin[login] = user
+		if user.ID != "" {
+			usersByID[user.ID] = user
+		}
 	}
 
 	for _, login := range users {
@@ -157,9 +169,10 @@ func refreshUserCache(client *TwitchClient, users []string) (map[string]string, 
 		}
 	}
 
-	return userIDs, usersByID, nil
+	return usersByLogin, usersByID, nil
 }
 
+// getenvDefault reads an env var and falls back to a default if empty.
 func getenvDefault(key, fallback string) string {
 	value := strings.TrimSpace(os.Getenv(key))
 	if value == "" {
@@ -168,7 +181,8 @@ func getenvDefault(key, fallback string) string {
 	return value
 }
 
-func logRecordingStatus(recordings []RecordingInfo) {
+// logRecordingStatus prints a one-line snapshot for active recordings.
+func logRecordingStatus(recordings []recording.RecordingInfo) {
 	if len(recordings) == 0 {
 		log.Printf("recording status: none")
 		return
@@ -180,7 +194,7 @@ func logRecordingStatus(recordings []RecordingInfo) {
 		if rec.StartedAt.IsZero() {
 			duration = 0
 		}
-		parts = append(parts, fmt.Sprintf("%s=%d@%s", rec.User, rec.PID, duration))
+		parts = append(parts, fmt.Sprintf("%s=%d@%s:%s", rec.User, rec.PID, duration, rec.Status))
 	}
 
 	log.Printf("recording status: %d active (%s)", len(recordings), strings.Join(parts, ", "))
