@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+
+	"twitch-recorder/internal/webhook"
 )
 
 // UserStatus tracks whether a user is currently being recorded.
@@ -21,21 +23,25 @@ const (
 
 // Recorder tracks a single streamlink process and its output.
 type Recorder struct {
-	User       string
-	Cmd        *exec.Cmd
-	PID        int
-	Status     UserStatus
-	OutputPath string
-	StartedAt  time.Time
+	User        string
+	StreamID    string
+	RecordingID string
+	Cmd         *exec.Cmd
+	PID         int
+	Status      UserStatus
+	OutputPath  string
+	StartedAt   time.Time
 }
 
 // RecordingInfo is a snapshot of an active recording for status logging.
 type RecordingInfo struct {
-	User       string
-	PID        int
-	OutputPath string
-	StartedAt  time.Time
-	Status     UserStatus
+	User        string
+	StreamID    string
+	RecordingID string
+	PID         int
+	OutputPath  string
+	StartedAt   time.Time
+	Status      UserStatus
 }
 
 // Config holds runtime recording behavior.
@@ -49,11 +55,13 @@ type Config struct {
 	PostProcessEnabled bool
 	PostProcessFormat  string
 	FFmpegPath         string
+	WebhookEmitter     webhook.Emitter
 }
 
 // StateManager coordinates active streamlink processes.
 type StateManager struct {
 	recorders map[string]*Recorder
 	config    Config
+	emitter   webhook.Emitter
 	mu        sync.Mutex
 }

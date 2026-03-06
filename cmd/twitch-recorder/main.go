@@ -2,10 +2,13 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -14,9 +17,14 @@ import (
 	"twitch-recorder/internal/recording"
 	"twitch-recorder/internal/twitch"
 	"twitch-recorder/internal/users"
+	"twitch-recorder/internal/webhook"
 )
 
+const criticalEmitTimeout = 2 * time.Second
+
 func main() {
+	startedAt := time.Now().UTC()
+
 	if err := config.LoadEnvFile(getenvDefault("TWITCH_ENV_FILE", ".env")); err != nil {
 		log.Printf("error loading env file: %v", err)
 	}
@@ -28,6 +36,31 @@ func main() {
 	}
 	if err := config.ApplyEnvOverrides(&appConfig); err != nil {
 		log.Printf("error applying env overrides: %v", err)
+	}
+	if err := config.ValidateAppConfig(appConfig); err != nil {
+		log.Fatalf("invalid config: %v", err)
+	}
+
+	emitter := webhook.NopEmitter()
+	var sender *webhook.Sender
+	if appConfig.WebhookEnabled {
+		var err error
+		sender, err = webhook.NewSender(webhook.Config{
+			Enabled:        appConfig.WebhookEnabled,
+			URL:            appConfig.WebhookURL,
+			HMACSecret:     appConfig.WebhookHMACSecret,
+			BearerToken:    appConfig.WebhookBearerToken,
+			RetryAttempts:  appConfig.WebhookRetryAttempts,
+			RetryBaseDelay: appConfig.WebhookRetryBaseDelay,
+			EnabledEvents:  appConfig.WebhookEnabledEvents,
+			DisabledEvents: appConfig.WebhookDisabledEvents,
+			ServiceName:    "twitch-recorder",
+			ServiceVersion: Version,
+		})
+		if err != nil {
+			log.Fatalf("error creating webhook sender: %v", err)
+		}
+		emitter = sender
 	}
 
 	clientID := os.Getenv("TWITCH_CLIENT_ID")
@@ -47,6 +80,7 @@ func main() {
 		PostProcessEnabled: appConfig.PostProcessEnabled,
 		PostProcessFormat:  appConfig.PostProcessFormat,
 		FFmpegPath:         appConfig.FFmpegPath,
+		WebhookEmitter:     emitter,
 	})
 	twitchClient := twitch.NewTwitchClient(clientID, clientSecret)
 
@@ -61,14 +95,34 @@ func main() {
 
 	userTick := time.NewTicker(10 * time.Second)
 	pollTick := time.NewTicker(appConfig.PollInterval)
+	var heartbeatTick *time.Ticker
+	var heartbeatCh <-chan time.Time
+	if appConfig.WebhookHeartbeatEnabled {
+		heartbeatTick = time.NewTicker(appConfig.WebhookHeartbeatInterval)
+		heartbeatCh = heartbeatTick.C
+	}
 	defer userTick.Stop()
 	defer pollTick.Stop()
+	if heartbeatTick != nil {
+		defer heartbeatTick.Stop()
+	}
 
 	// Signal handling
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 
 	log.Printf("twitch-recorder (version: %s) started", Version)
+	emitEvent(
+		emitter,
+		webhook.EventServiceStarted,
+		webhook.Correlation{},
+		webhook.ServiceStartedData{
+			PollInterval:       appConfig.PollInterval.String(),
+			RecordDir:          appConfig.RecordDir,
+			PostprocessEnabled: appConfig.PostProcessEnabled,
+			TrackedUserCount:   len(usersByLogin),
+		},
+	)
 
 	for {
 		select {
@@ -86,9 +140,20 @@ func main() {
 				}
 				for user := range usersByLogin {
 					if _, ok := nextUsersByLogin[user]; !ok {
-						state.StopRecording(user)
+						state.StopRecordingWithReason(user, "removed_from_users")
 					}
 				}
+				addedUsers, removedUsers := diffUserLogins(usersByLogin, nextUsersByLogin)
+				emitEvent(
+					emitter,
+					webhook.EventUsersReloaded,
+					webhook.Correlation{},
+					webhook.UsersReloadedData{
+						TotalUsers:   len(nextUsersByLogin),
+						AddedUsers:   addedUsers,
+						RemovedUsers: removedUsers,
+					},
+				)
 				usersByLogin = nextUsersByLogin
 				usersByID = nextUsersByID
 			}
@@ -129,12 +194,52 @@ func main() {
 				state.EnsureRecording(user, stream)
 			}
 
+		case <-heartbeatCh:
+			recordings := state.ActiveRecordings()
+			emitEvent(
+				emitter,
+				webhook.EventServiceHeartbeat,
+				webhook.Correlation{},
+				buildHeartbeatData(recordings, len(usersByLogin), startedAt),
+			)
+
 		case sig := <-sigCh:
 			log.Printf("received signal %s, shutting down", sig)
+			recordings := state.ActiveRecordings()
+			emitCriticalEvent(
+				emitter,
+				webhook.EventServiceStopping,
+				webhook.Correlation{},
+				webhook.ServiceStoppingData{
+					Reason:               fmt.Sprintf("signal:%s", sig.String()),
+					ActiveRecordingCount: len(recordings),
+				},
+			)
 			state.StopAll()
 
 			// give children a moment to exit cleanly
 			time.Sleep(2 * time.Second)
+
+			remaining := state.ActiveRecordings()
+			droppedEvents := uint64(0)
+			if sender != nil {
+				droppedEvents = sender.DroppedCount()
+			}
+			emitCriticalEvent(
+				emitter,
+				webhook.EventServiceStopped,
+				webhook.Correlation{},
+				webhook.ServiceStoppedData{
+					RemainingActiveRecordings: len(remaining),
+					DroppedEventCount:         droppedEvents,
+				},
+			)
+
+			closeCtx, closeCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			if err := emitter.Close(closeCtx); err != nil {
+				log.Printf("error while closing webhook sender: %v", err)
+			}
+			closeCancel()
 
 			log.Println("shutdown complete")
 			return
@@ -198,4 +303,98 @@ func logRecordingStatus(recordings []recording.RecordingInfo) {
 	}
 
 	log.Printf("recording status: %d active (%s)", len(recordings), strings.Join(parts, ", "))
+}
+
+func emitEvent(emitter webhook.Emitter, name webhook.EventName, correlation webhook.Correlation, data any) {
+	if emitter == nil {
+		return
+	}
+	if err := emitter.Emit(context.Background(), webhook.Event{
+		Name:        name,
+		Correlation: correlation,
+		Data:        data,
+	}); err != nil && !errors.Is(err, webhook.ErrBusy) && !errors.Is(err, webhook.ErrClosed) {
+		log.Printf("failed to enqueue webhook event %s: %v", name, err)
+	}
+}
+
+func emitCriticalEvent(emitter webhook.Emitter, name webhook.EventName, correlation webhook.Correlation, data any) {
+	if emitter == nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), criticalEmitTimeout)
+	defer cancel()
+
+	if err := emitter.EmitCritical(ctx, webhook.Event{
+		Name:        name,
+		Correlation: correlation,
+		Data:        data,
+	}); err != nil && !errors.Is(err, webhook.ErrClosed) {
+		log.Printf("failed to enqueue critical webhook event %s: %v", name, err)
+	}
+}
+
+func diffUserLogins(current, next map[string]twitch.TwitchUser) ([]string, []string) {
+	added := make([]string, 0)
+	removed := make([]string, 0)
+
+	for login := range next {
+		if _, ok := current[login]; !ok {
+			added = append(added, login)
+		}
+	}
+	for login := range current {
+		if _, ok := next[login]; !ok {
+			removed = append(removed, login)
+		}
+	}
+
+	sort.Strings(added)
+	sort.Strings(removed)
+	return added, removed
+}
+
+func buildHeartbeatData(recordings []recording.RecordingInfo, trackedUsers int, startedAt time.Time) webhook.HeartbeatData {
+	activeRecordings := make([]webhook.HeartbeatEntry, 0, len(recordings))
+	activePostprocess := make([]webhook.HeartbeatEntry, 0, len(recordings))
+
+	for _, rec := range recordings {
+		entry := webhook.HeartbeatEntry{
+			UserLogin:       rec.User,
+			RecordingID:     rec.RecordingID,
+			StreamID:        rec.StreamID,
+			OutputPath:      rec.OutputPath,
+			PID:             rec.PID,
+			Status:          string(rec.Status),
+			DurationSeconds: durationSecondsSince(rec.StartedAt),
+		}
+		if !rec.StartedAt.IsZero() {
+			entry.StartedAt = rec.StartedAt.UTC().Format(time.RFC3339Nano)
+		}
+		if rec.Status == recording.StatusPostProcessing {
+			activePostprocess = append(activePostprocess, entry)
+			continue
+		}
+		activeRecordings = append(activeRecordings, entry)
+	}
+
+	return webhook.HeartbeatData{
+		ActiveRecordings:     activeRecordings,
+		ActivePostprocessing: activePostprocess,
+		Counts: webhook.HeartbeatCounts{
+			Recording:    len(activeRecordings),
+			Postprocess:  len(activePostprocess),
+			TrackedUsers: trackedUsers,
+		},
+		ServiceUptimeSeconds: durationSecondsSince(startedAt),
+		IsIdle:               len(activeRecordings) == 0 && len(activePostprocess) == 0,
+	}
+}
+
+func durationSecondsSince(startedAt time.Time) int64 {
+	if startedAt.IsZero() {
+		return 0
+	}
+	return int64(time.Since(startedAt).Truncate(time.Second) / time.Second)
 }

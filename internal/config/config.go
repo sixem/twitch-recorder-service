@@ -4,6 +4,7 @@ package config
 import (
 	"bufio"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,6 +24,16 @@ type AppConfig struct {
 	PostProcessEnabled        bool
 	PostProcessFormat         string
 	FFmpegPath                string
+	WebhookEnabled            bool
+	WebhookURL                string
+	WebhookHMACSecret         string
+	WebhookBearerToken        string
+	WebhookRetryAttempts      int
+	WebhookRetryBaseDelay     time.Duration
+	WebhookEnabledEvents      []string
+	WebhookDisabledEvents     []string
+	WebhookHeartbeatEnabled   bool
+	WebhookHeartbeatInterval  time.Duration
 }
 
 const (
@@ -38,6 +49,12 @@ const (
 	DefaultStreamlinkOutputTemplate = "{user}-{time:%Y%m%d%H%M%S}"
 	// DefaultPostProcessFormat is the default remux container format.
 	DefaultPostProcessFormat = "mp4"
+	// DefaultWebhookRetryAttempts is the default number of webhook delivery attempts.
+	DefaultWebhookRetryAttempts = 6
+	// DefaultWebhookRetryBaseDelay is the initial retry delay for webhook delivery.
+	DefaultWebhookRetryBaseDelay = 2 * time.Second
+	// DefaultWebhookHeartbeatInterval is the default heartbeat interval.
+	DefaultWebhookHeartbeatInterval = 30 * time.Second
 )
 
 // DefaultConfig returns the base config with defaults applied.
@@ -50,6 +67,9 @@ func DefaultConfig() AppConfig {
 		StreamlinkOutputTemplate: DefaultStreamlinkOutputTemplate,
 		StreamlinkConfigPath:     DefaultStreamlinkConfigPath(),
 		PostProcessFormat:        DefaultPostProcessFormat,
+		WebhookRetryAttempts:     DefaultWebhookRetryAttempts,
+		WebhookRetryBaseDelay:    DefaultWebhookRetryBaseDelay,
+		WebhookHeartbeatInterval: DefaultWebhookHeartbeatInterval,
 	}
 }
 
@@ -113,6 +133,46 @@ func LoadConfig(path string) (AppConfig, error) {
 			cfg.PostProcessFormat = value
 		case "ffmpeg_path":
 			cfg.FFmpegPath = value
+		case "webhook_enabled":
+			parsed, err := parseBoolValue(value)
+			if err != nil {
+				return cfg, fmt.Errorf("config %s:%d: invalid webhook_enabled: %w", path, lineNum, err)
+			}
+			cfg.WebhookEnabled = parsed
+		case "webhook_url":
+			cfg.WebhookURL = value
+		case "webhook_hmac_secret":
+			cfg.WebhookHMACSecret = value
+		case "webhook_bearer_token":
+			cfg.WebhookBearerToken = value
+		case "webhook_retry_attempts":
+			parsed, err := parseIntAtLeastOne(value)
+			if err != nil {
+				return cfg, fmt.Errorf("config %s:%d: invalid webhook_retry_attempts: %w", path, lineNum, err)
+			}
+			cfg.WebhookRetryAttempts = parsed
+		case "webhook_retry_base_delay":
+			parsed, err := parseDurationValue(value)
+			if err != nil {
+				return cfg, fmt.Errorf("config %s:%d: invalid webhook_retry_base_delay: %w", path, lineNum, err)
+			}
+			cfg.WebhookRetryBaseDelay = parsed
+		case "webhook_enabled_events":
+			cfg.WebhookEnabledEvents = parseCSVList(value)
+		case "webhook_disabled_events":
+			cfg.WebhookDisabledEvents = parseCSVList(value)
+		case "webhook_heartbeat_enabled":
+			parsed, err := parseBoolValue(value)
+			if err != nil {
+				return cfg, fmt.Errorf("config %s:%d: invalid webhook_heartbeat_enabled: %w", path, lineNum, err)
+			}
+			cfg.WebhookHeartbeatEnabled = parsed
+		case "webhook_heartbeat_interval":
+			parsed, err := parseDurationValue(value)
+			if err != nil {
+				return cfg, fmt.Errorf("config %s:%d: invalid webhook_heartbeat_interval: %w", path, lineNum, err)
+			}
+			cfg.WebhookHeartbeatInterval = parsed
 		default:
 			return cfg, fmt.Errorf("config %s:%d: unknown key %q", path, lineNum, key)
 		}
@@ -168,6 +228,85 @@ func ApplyEnvOverrides(cfg *AppConfig) error {
 	}
 	if value := strings.TrimSpace(os.Getenv("TWITCH_FFMPEG_PATH")); value != "" {
 		cfg.FFmpegPath = value
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_WEBHOOK_ENABLED")); value != "" {
+		parsed, err := parseBoolValue(value)
+		if err != nil {
+			return fmt.Errorf("env TWITCH_WEBHOOK_ENABLED: %w", err)
+		}
+		cfg.WebhookEnabled = parsed
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_WEBHOOK_URL")); value != "" {
+		cfg.WebhookURL = value
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_WEBHOOK_HMAC_SECRET")); value != "" {
+		cfg.WebhookHMACSecret = value
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_WEBHOOK_BEARER_TOKEN")); value != "" {
+		cfg.WebhookBearerToken = value
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_WEBHOOK_RETRY_ATTEMPTS")); value != "" {
+		parsed, err := parseIntAtLeastOne(value)
+		if err != nil {
+			return fmt.Errorf("env TWITCH_WEBHOOK_RETRY_ATTEMPTS: %w", err)
+		}
+		cfg.WebhookRetryAttempts = parsed
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_WEBHOOK_RETRY_BASE_DELAY")); value != "" {
+		parsed, err := parseDurationValue(value)
+		if err != nil {
+			return fmt.Errorf("env TWITCH_WEBHOOK_RETRY_BASE_DELAY: %w", err)
+		}
+		cfg.WebhookRetryBaseDelay = parsed
+	}
+	if value := os.Getenv("TWITCH_WEBHOOK_ENABLED_EVENTS"); value != "" {
+		cfg.WebhookEnabledEvents = parseCSVList(value)
+	}
+	if value := os.Getenv("TWITCH_WEBHOOK_DISABLED_EVENTS"); value != "" {
+		cfg.WebhookDisabledEvents = parseCSVList(value)
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_WEBHOOK_HEARTBEAT_ENABLED")); value != "" {
+		parsed, err := parseBoolValue(value)
+		if err != nil {
+			return fmt.Errorf("env TWITCH_WEBHOOK_HEARTBEAT_ENABLED: %w", err)
+		}
+		cfg.WebhookHeartbeatEnabled = parsed
+	}
+	if value := strings.TrimSpace(os.Getenv("TWITCH_WEBHOOK_HEARTBEAT_INTERVAL")); value != "" {
+		parsed, err := parseDurationValue(value)
+		if err != nil {
+			return fmt.Errorf("env TWITCH_WEBHOOK_HEARTBEAT_INTERVAL: %w", err)
+		}
+		cfg.WebhookHeartbeatInterval = parsed
+	}
+	return nil
+}
+
+// ValidateAppConfig validates cross-field and boundary constraints.
+func ValidateAppConfig(cfg AppConfig) error {
+	if cfg.WebhookRetryAttempts < 1 {
+		return fmt.Errorf("webhook_retry_attempts must be at least 1")
+	}
+	if cfg.WebhookRetryBaseDelay <= 0 {
+		return fmt.Errorf("webhook_retry_base_delay must be greater than 0")
+	}
+	if cfg.WebhookHeartbeatEnabled && !cfg.WebhookEnabled {
+		return fmt.Errorf("webhook_heartbeat_enabled requires webhook_enabled=true")
+	}
+	if cfg.WebhookHeartbeatEnabled && cfg.WebhookHeartbeatInterval <= 0 {
+		return fmt.Errorf("webhook_heartbeat_interval must be greater than 0 when webhook_heartbeat_enabled=true")
+	}
+	if cfg.WebhookEnabled && strings.TrimSpace(cfg.WebhookURL) == "" {
+		return fmt.Errorf("webhook_url is required when webhook_enabled=true")
+	}
+	if value := strings.TrimSpace(cfg.WebhookURL); value != "" {
+		parsed, err := url.ParseRequestURI(value)
+		if err != nil {
+			return fmt.Errorf("webhook_url is invalid: %w", err)
+		}
+		if parsed.Scheme != "http" && parsed.Scheme != "https" {
+			return fmt.Errorf("webhook_url must use http or https")
+		}
 	}
 	return nil
 }
@@ -240,6 +379,37 @@ func parseDurationValue(value string) (time.Duration, error) {
 		return 0, fmt.Errorf("must be greater than 0")
 	}
 	return parsed, nil
+}
+
+// parseIntAtLeastOne parses a positive integer.
+func parseIntAtLeastOne(value string) (int, error) {
+	parsed, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil {
+		return 0, fmt.Errorf("expected integer")
+	}
+	if parsed < 1 {
+		return 0, fmt.Errorf("must be at least 1")
+	}
+	return parsed, nil
+}
+
+// parseCSVList returns a normalized comma-separated list.
+func parseCSVList(value string) []string {
+	parts := strings.Split(value, ",")
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, part := range parts {
+		item := strings.ToLower(strings.TrimSpace(part))
+		if item == "" {
+			continue
+		}
+		if _, ok := seen[item]; ok {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+	}
+	return out
 }
 
 // trimOptionalQuotes removes a single pair of surrounding quotes.
