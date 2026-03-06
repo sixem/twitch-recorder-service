@@ -1,8 +1,6 @@
 # Filename Templates
 
-The `streamlink_output_template` setting controls output filenames. The recorder expands the template itself (not Streamlink) and then forces a `.ts` extension so partial recordings stay playable. Relative templates are joined under `record_dir` (and the per-user subdirectory if enabled).
-
-If template expansion fails (unknown token, unsupported time format, etc.), the recorder logs a warning and falls back to the default template.
+The `streamlink_output_template` setting controls output filenames. The recorder expands the template itself (not Streamlink) and then forces a `.ts` extension so partial recordings stay playable. Relative templates are joined under `record_dir` (and the per-user subdirectory if enabled). If template expansion fails (unknown token, unsupported time format, etc.), the recorder logs a warning and falls back to the default template.
 
 ## Tokens
 
@@ -30,7 +28,7 @@ Use `{time:FORMAT}` or `{started_at:FORMAT}` to control time formatting.
 - If omitted, the default format is `20060102-150405`.
 - Times are formatted in the server's local timezone.
 
-Supported strftime directives:
+Supported `strftime` directives:
 
 `%Y` `%y` `%m` `%d` `%H` `%I` `%M` `%S` `%f` `%L` `%z` `%Z` `%a` `%A` `%b` `%B` `%j` `%p` `%s` `%T` `%F` `%R` `%D` `%%`
 
@@ -38,7 +36,7 @@ Supported strftime directives:
 
 Use `{{` and `}}` to render literal `{` or `}` characters.
 
-## Examples
+### Examples:
 
 ```
 streamlink_output_template={user}-{time:%Y%m%d%H%M%S}
@@ -52,10 +50,12 @@ If `record_subdir_per_user=true`, templates that include `{user}/...` will creat
 
 ## Troubleshooting
 
-If template expansion fails, the recorder logs a warning and falls back to the default template. Common causes include:
+If template expansion fails, the recorder logs a warning and falls back to the default template.
+
+Some common causes include:
 
 - Unknown tokens (for example, `{streamid}` instead of `{stream_id}`).
-- Unsupported strftime directives (only the listed `%` codes are supported).
+- Unsupported `strftime` directives (only the listed `%` codes are supported).
 - Templates that become empty after sanitization (for example, a title made of only invalid characters).
 
 Sanitization also replaces invalid filename characters with `-`, collapses whitespace, trims trailing punctuation, and prefixes Windows-reserved names with `_`.
