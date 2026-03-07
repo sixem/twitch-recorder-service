@@ -107,6 +107,13 @@ func main() {
 		defer heartbeatTick.Stop()
 	}
 
+	// Reused scratch buffers keep per-tick allocations low in the main loop.
+	recordingSnapshotScratch := make([]recording.RecordingInfo, 0, len(usersByLogin))
+	recordingUsersScratch := make(map[string]struct{}, len(usersByLogin))
+	idsToCheckScratch := make([]string, 0, len(usersByLogin))
+	heartbeatRecordingScratch := make([]webhook.HeartbeatEntry, 0, len(usersByLogin))
+	heartbeatPostprocessScratch := make([]webhook.HeartbeatEntry, 0, len(usersByLogin))
+
 	// Signal handling
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -161,26 +168,26 @@ func main() {
 		case <-pollTick.C:
 			log.Printf("poll tick (%d users)", len(usersByLogin))
 
-			recordings := state.ActiveRecordings()
-			logRecordingStatus(recordings)
+			recordingSnapshotScratch = state.ActiveRecordingsInto(recordingSnapshotScratch)
+			logRecordingStatus(recordingSnapshotScratch)
 
-			recordingUsers := make(map[string]struct{}, len(recordings))
-			for _, rec := range recordings {
-				recordingUsers[rec.User] = struct{}{}
+			clear(recordingUsersScratch)
+			for _, rec := range recordingSnapshotScratch {
+				recordingUsersScratch[rec.User] = struct{}{}
 			}
 
-			idsToCheck := make([]string, 0, len(usersByLogin))
+			idsToCheckScratch = idsToCheckScratch[:0]
 			for user, info := range usersByLogin {
-				if _, ok := recordingUsers[user]; ok {
+				if _, ok := recordingUsersScratch[user]; ok {
 					continue
 				}
-				idsToCheck = append(idsToCheck, info.ID)
+				idsToCheckScratch = append(idsToCheckScratch, info.ID)
 			}
-			if len(idsToCheck) == 0 {
+			if len(idsToCheckScratch) == 0 {
 				continue
 			}
 
-			liveStreams, err := twitchClient.GetLiveStreams(idsToCheck)
+			liveStreams, err := twitchClient.GetLiveStreams(idsToCheckScratch)
 			if err != nil {
 				log.Printf("error checking live streams: %v", err)
 				continue
@@ -195,24 +202,33 @@ func main() {
 			}
 
 		case <-heartbeatCh:
-			recordings := state.ActiveRecordings()
+			recordingSnapshotScratch = state.ActiveRecordingsInto(recordingSnapshotScratch)
+			heartbeatData, nextHeartbeatRecordingScratch, nextHeartbeatPostprocessScratch := buildHeartbeatData(
+				recordingSnapshotScratch,
+				len(usersByLogin),
+				startedAt,
+				heartbeatRecordingScratch,
+				heartbeatPostprocessScratch,
+			)
+			heartbeatRecordingScratch = nextHeartbeatRecordingScratch
+			heartbeatPostprocessScratch = nextHeartbeatPostprocessScratch
 			emitEvent(
 				emitter,
 				webhook.EventServiceHeartbeat,
 				webhook.Correlation{},
-				buildHeartbeatData(recordings, len(usersByLogin), startedAt),
+				heartbeatData,
 			)
 
 		case sig := <-sigCh:
 			log.Printf("received signal %s, shutting down", sig)
-			recordings := state.ActiveRecordings()
+			recordingSnapshotScratch = state.ActiveRecordingsInto(recordingSnapshotScratch)
 			emitCriticalEvent(
 				emitter,
 				webhook.EventServiceStopping,
 				webhook.Correlation{},
 				webhook.ServiceStoppingData{
 					Reason:               fmt.Sprintf("signal:%s", sig.String()),
-					ActiveRecordingCount: len(recordings),
+					ActiveRecordingCount: len(recordingSnapshotScratch),
 				},
 			)
 			state.StopAll()
@@ -220,7 +236,7 @@ func main() {
 			// give children a moment to exit cleanly
 			time.Sleep(2 * time.Second)
 
-			remaining := state.ActiveRecordings()
+			recordingSnapshotScratch = state.ActiveRecordingsInto(recordingSnapshotScratch)
 			droppedEvents := uint64(0)
 			if sender != nil {
 				droppedEvents = sender.DroppedCount()
@@ -230,7 +246,7 @@ func main() {
 				webhook.EventServiceStopped,
 				webhook.Correlation{},
 				webhook.ServiceStoppedData{
-					RemainingActiveRecordings: len(remaining),
+					RemainingActiveRecordings: len(recordingSnapshotScratch),
 					DroppedEventCount:         droppedEvents,
 				},
 			)
@@ -355,9 +371,17 @@ func diffUserLogins(current, next map[string]twitch.TwitchUser) ([]string, []str
 	return added, removed
 }
 
-func buildHeartbeatData(recordings []recording.RecordingInfo, trackedUsers int, startedAt time.Time) webhook.HeartbeatData {
-	activeRecordings := make([]webhook.HeartbeatEntry, 0, len(recordings))
-	activePostprocess := make([]webhook.HeartbeatEntry, 0, len(recordings))
+// buildHeartbeatData materializes heartbeat payload data and reuses caller-owned
+// entry buffers to avoid steady allocations on short heartbeat intervals.
+func buildHeartbeatData(
+	recordings []recording.RecordingInfo,
+	trackedUsers int,
+	startedAt time.Time,
+	activeRecordingsBuf []webhook.HeartbeatEntry,
+	activePostprocessBuf []webhook.HeartbeatEntry,
+) (webhook.HeartbeatData, []webhook.HeartbeatEntry, []webhook.HeartbeatEntry) {
+	activeRecordings := activeRecordingsBuf[:0]
+	activePostprocess := activePostprocessBuf[:0]
 
 	for _, rec := range recordings {
 		entry := webhook.HeartbeatEntry{
@@ -389,7 +413,7 @@ func buildHeartbeatData(recordings []recording.RecordingInfo, trackedUsers int, 
 		},
 		ServiceUptimeSeconds: durationSecondsSince(startedAt),
 		IsIdle:               len(activeRecordings) == 0 && len(activePostprocess) == 0,
-	}
+	}, activeRecordings, activePostprocess
 }
 
 func durationSecondsSince(startedAt time.Time) int64 {
