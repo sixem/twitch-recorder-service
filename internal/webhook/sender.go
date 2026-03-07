@@ -22,6 +22,7 @@ const (
 	internalRequestTimeout = 10 * time.Second
 	internalMaxRetryDelay  = 60 * time.Second
 	internalQueueSize      = 1
+	internalBodyReadLimit  = 2048
 )
 
 var (
@@ -354,19 +355,23 @@ func (s *Sender) sendOnce(msg queuedEvent) error {
 		}
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		detail := strings.TrimSpace(string(body))
-		if detail == "" {
-			detail = http.StatusText(resp.StatusCode)
-		}
-		return deliveryError{
-			message:   fmt.Sprintf("status %d: %s", resp.StatusCode, detail),
-			retryable: isRetryableStatus(resp.StatusCode),
-		}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		// Drain without buffering so successful deliveries avoid per-event
+		// response allocations while still allowing transport connection reuse.
+		var discardBuf [1024]byte
+		_, _ = io.CopyBuffer(io.Discard, resp.Body, discardBuf[:])
+		return nil
 	}
-	return nil
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, internalBodyReadLimit))
+	detail := strings.TrimSpace(string(body))
+	if detail == "" {
+		detail = http.StatusText(resp.StatusCode)
+	}
+	return deliveryError{
+		message:   fmt.Sprintf("status %d: %s", resp.StatusCode, detail),
+		retryable: isRetryableStatus(resp.StatusCode),
+	}
 }
 
 func (s *Sender) waitRetryDelay(delay time.Duration) bool {
