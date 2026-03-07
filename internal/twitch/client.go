@@ -17,6 +17,7 @@ import (
 const (
 	twitchOAuthURL = "https://id.twitch.tv/oauth2/token"
 	twitchHelixURL = "https://api.twitch.tv/helix"
+	maxErrorBody   = 2048
 )
 
 type TwitchUser struct {
@@ -69,11 +70,6 @@ func (c *TwitchClient) ResolveUsers(logins []string) (map[string]TwitchUser, err
 			query.Add("login", login)
 		}
 
-		body, err := c.helixGet(context.Background(), twitchHelixURL+"/users?"+query.Encode())
-		if err != nil {
-			return nil, err
-		}
-
 		var payload struct {
 			Data []struct {
 				ID          string `json:"id"`
@@ -81,8 +77,8 @@ func (c *TwitchClient) ResolveUsers(logins []string) (map[string]TwitchUser, err
 				DisplayName string `json:"display_name"`
 			} `json:"data"`
 		}
-		if err := json.Unmarshal(body, &payload); err != nil {
-			return nil, fmt.Errorf("decode users response: %w", err)
+		if err := c.helixGetJSON(context.Background(), twitchHelixURL+"/users?"+query.Encode(), "users", &payload); err != nil {
+			return nil, err
 		}
 
 		for _, user := range payload.Data {
@@ -109,11 +105,6 @@ func (c *TwitchClient) GetLiveStreams(userIDs []string) (map[string]TwitchStream
 			query.Add("user_id", id)
 		}
 
-		body, err := c.helixGet(context.Background(), twitchHelixURL+"/streams?"+query.Encode())
-		if err != nil {
-			return nil, err
-		}
-
 		var payload struct {
 			Data []struct {
 				ID        string `json:"id"`
@@ -126,8 +117,8 @@ func (c *TwitchClient) GetLiveStreams(userIDs []string) (map[string]TwitchStream
 				StartedAt string `json:"started_at"`
 			} `json:"data"`
 		}
-		if err := json.Unmarshal(body, &payload); err != nil {
-			return nil, fmt.Errorf("decode streams response: %w", err)
+		if err := c.helixGetJSON(context.Background(), twitchHelixURL+"/streams?"+query.Encode(), "streams", &payload); err != nil {
+			return nil, err
 		}
 
 		for _, stream := range payload.Data {
@@ -156,43 +147,48 @@ func (c *TwitchClient) GetLiveStreams(userIDs []string) (map[string]TwitchStream
 	return live, nil
 }
 
-func (c *TwitchClient) helixGet(ctx context.Context, url string) ([]byte, error) {
+func (c *TwitchClient) helixGetJSON(ctx context.Context, endpoint string, label string, target any) error {
 	for attempt := 0; attempt < 2; attempt++ {
 		token, err := c.getToken(ctx)
 		if err != nil {
-			return nil, err
+			return err
 		}
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		req.Header.Set("Client-ID", c.clientID)
 		req.Header.Set("Authorization", "Bearer "+token)
 
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
-			return nil, err
-		}
-
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			return nil, err
+			return err
 		}
 
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
 			c.clearToken()
 			continue
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("helix request failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+			detail, readErr := readErrorDetail(resp.Body)
+			_ = resp.Body.Close()
+			if readErr != nil {
+				return fmt.Errorf("helix request failed (%d): unreadable error response: %w", resp.StatusCode, readErr)
+			}
+			return fmt.Errorf("helix request failed (%d): %s", resp.StatusCode, detail)
 		}
-
-		return body, nil
+		if err := json.NewDecoder(resp.Body).Decode(target); err != nil {
+			_ = resp.Body.Close()
+			return fmt.Errorf("decode %s response: %w", label, err)
+		}
+		_ = resp.Body.Close()
+		return nil
 	}
 
-	return nil, fmt.Errorf("helix request failed after retry")
+	return fmt.Errorf("helix request failed after retry")
 }
 
 // getToken returns a cached token when valid, otherwise it fetches a new one.
@@ -239,19 +235,19 @@ func (c *TwitchClient) fetchAppToken(ctx context.Context) (string, time.Time, er
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", time.Time{}, err
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", time.Time{}, fmt.Errorf("token request failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		detail, readErr := readErrorDetail(resp.Body)
+		if readErr != nil {
+			return "", time.Time{}, fmt.Errorf("token request failed (%d): unreadable error response: %w", resp.StatusCode, readErr)
+		}
+		return "", time.Time{}, fmt.Errorf("token request failed (%d): %s", resp.StatusCode, detail)
 	}
 
 	var payload struct {
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
 	}
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return "", time.Time{}, fmt.Errorf("decode token response: %w", err)
 	}
 
@@ -261,6 +257,18 @@ func (c *TwitchClient) fetchAppToken(ctx context.Context) (string, time.Time, er
 
 	expiry := time.Now().Add(time.Duration(payload.ExpiresIn) * time.Second)
 	return payload.AccessToken, expiry, nil
+}
+
+func readErrorDetail(r io.Reader) (string, error) {
+	body, err := io.ReadAll(io.LimitReader(r, maxErrorBody))
+	if err != nil {
+		return "", err
+	}
+	detail := strings.TrimSpace(string(body))
+	if detail == "" {
+		return "<empty response>", nil
+	}
+	return detail, nil
 }
 
 // chunkStrings splits items into batches of size for API requests.
