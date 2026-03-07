@@ -3,6 +3,7 @@ package recording
 
 import (
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -12,6 +13,8 @@ import (
 	"twitch-recorder/internal/template"
 	"twitch-recorder/internal/webhook"
 )
+
+const ffmpegLogCaptureLimit = 32 * 1024
 
 type postProcessResult struct {
 	Success      bool
@@ -167,11 +170,24 @@ func (s *StateManager) postProcessRecording(rec *Recorder) postProcessResult {
 	}
 	args = append(args, outputPath)
 
+	// Keep only a bounded tail of ffmpeg stderr so failures remain debuggable
+	// without risking unbounded memory growth on noisy output.
+	ffmpegLogs := newTailBuffer(ffmpegLogCaptureLimit)
 	cmd := exec.Command(ffmpegPath, args...)
-	output, err := cmd.CombinedOutput()
+	cmd.Stdout = io.Discard
+	cmd.Stderr = ffmpegLogs
+	err = cmd.Run()
 	if err != nil {
-		log.Printf("postprocess failed for %s: %v (ffmpeg output: %s)", rec.User, err, strings.TrimSpace(string(output)))
-		errMsg := fmt.Sprintf("%v (ffmpeg output: %s)", err, strings.TrimSpace(string(output)))
+		logOutput := strings.TrimSpace(ffmpegLogs.String())
+		if logOutput == "" {
+			logOutput = "<none>"
+		}
+		if ffmpegLogs.Truncated() {
+			logOutput = fmt.Sprintf("[truncated to last %d bytes] %s", ffmpegLogCaptureLimit, logOutput)
+		}
+
+		log.Printf("postprocess failed for %s: %v (ffmpeg output: %s)", rec.User, err, logOutput)
+		errMsg := fmt.Sprintf("%v (ffmpeg output: %s)", err, logOutput)
 		s.emitPostprocessFailed(rec, inputPath, errMsg)
 		return postProcessResult{
 			Success:      false,
@@ -277,4 +293,52 @@ func normalizePostProcessFormat(format string) string {
 	format = strings.TrimSpace(format)
 	format = strings.TrimPrefix(format, ".")
 	return strings.ToLower(format)
+}
+
+// tailBuffer keeps at most the last max bytes written to it.
+type tailBuffer struct {
+	max       int
+	buf       []byte
+	truncated bool
+}
+
+func newTailBuffer(max int) *tailBuffer {
+	return &tailBuffer{
+		max: max,
+		buf: make([]byte, 0, max),
+	}
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	if b.max <= 0 {
+		return len(p), nil
+	}
+	if len(p) >= b.max {
+		b.buf = append(b.buf[:0], p[len(p)-b.max:]...)
+		b.truncated = true
+		return len(p), nil
+	}
+
+	needed := len(b.buf) + len(p)
+	if needed > b.max {
+		overflow := needed - b.max
+		if overflow >= len(b.buf) {
+			b.buf = b.buf[:0]
+		} else {
+			copy(b.buf, b.buf[overflow:])
+			b.buf = b.buf[:len(b.buf)-overflow]
+		}
+		b.truncated = true
+	}
+
+	b.buf = append(b.buf, p...)
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	return string(b.buf)
+}
+
+func (b *tailBuffer) Truncated() bool {
+	return b.truncated
 }
