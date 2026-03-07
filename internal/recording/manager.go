@@ -71,10 +71,10 @@ func (s *StateManager) EnsureRecording(user twitch.TwitchUser, stream twitch.Twi
 
 	recordedAt := time.Now()
 	recordingID := buildRecordingID(user.Login, stream.ID, recordedAt)
-	outputPath, err := s.resolveOutputPath(user, stream, recordedAt, s.config.OutputTemplate)
+	resolvedOutputPath, err := s.resolveOutputPath(user, stream, recordedAt, s.config.OutputTemplate)
 	if err != nil {
 		log.Printf("invalid output template %q: %v", s.config.OutputTemplate, err)
-		outputPath, err = s.resolveOutputPath(user, stream, recordedAt, config.DefaultStreamlinkOutputTemplate)
+		resolvedOutputPath, err = s.resolveOutputPath(user, stream, recordedAt, config.DefaultStreamlinkOutputTemplate)
 		if err != nil {
 			log.Printf("failed to resolve fallback template: %v", err)
 			s.emit(
@@ -94,6 +94,30 @@ func (s *StateManager) EnsureRecording(user twitch.TwitchUser, stream twitch.Twi
 			)
 			return
 		}
+	}
+	outputPath, err := s.ensureAvailableOutputPath(resolvedOutputPath)
+	if err != nil {
+		log.Printf("failed to pick available output path for %s: %v", user.Login, err)
+		s.emit(
+			webhook.EventRecordingStartFailed,
+			webhook.Correlation{RecordingID: recordingID, StreamID: stream.ID, UserLogin: user.Login},
+			webhook.RecordingStartFailedData{
+				Stage:               "recording",
+				IsTerminal:          false,
+				User:                webhookUser(user),
+				Stream:              webhookStream(stream),
+				AttemptedOutputPath: resolvedOutputPath,
+				Error: webhook.ErrorData{
+					Kind:      "output_path_unavailable",
+					Message:   err.Error(),
+					Retriable: false,
+				},
+			},
+		)
+		return
+	}
+	if outputPath != resolvedOutputPath {
+		log.Printf("output path for %s already exists, using %s instead of %s", user.Login, outputPath, resolvedOutputPath)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
@@ -191,12 +215,15 @@ func (s *StateManager) EnsureRecording(user twitch.TwitchUser, stream twitch.Twi
 	go s.wait(user.Login, cmd)
 }
 
-// ActiveRecordings returns snapshot metadata for status logging.
-func (s *StateManager) ActiveRecordings() []RecordingInfo {
+// ActiveRecordingsInto appends active recording snapshot metadata into dst,
+// sorts by user, and returns the resulting slice.
+//
+// Callers can reuse dst across poll ticks to reduce recurring allocations.
+func (s *StateManager) ActiveRecordingsInto(dst []RecordingInfo) []RecordingInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	out := make([]RecordingInfo, 0, len(s.recorders))
+	out := dst[:0]
 	for _, rec := range s.recorders {
 		if rec.Status != StatusRecording && rec.Status != StatusPostProcessing {
 			continue
@@ -215,6 +242,11 @@ func (s *StateManager) ActiveRecordings() []RecordingInfo {
 		return out[i].User < out[j].User
 	})
 	return out
+}
+
+// ActiveRecordings returns snapshot metadata for status logging.
+func (s *StateManager) ActiveRecordings() []RecordingInfo {
+	return s.ActiveRecordingsInto(nil)
 }
 
 // StopAll signals every active streamlink process to exit.

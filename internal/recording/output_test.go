@@ -1,6 +1,7 @@
 package recording
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -66,6 +67,59 @@ func TestResolveOutputPathAbsoluteTemplateSkipsBaseDir(t *testing.T) {
 	}
 
 	want := templatePath + ".ts"
+	if got != want {
+		t.Fatalf("expected %q, got %q", want, got)
+	}
+}
+
+func TestEnsureAvailableOutputPathSkipsExistingPostprocessTarget(t *testing.T) {
+	dir := t.TempDir()
+	baseTS := filepath.Join(dir, "capture.ts")
+	baseMP4 := filepath.Join(dir, "capture.mp4")
+
+	if err := os.WriteFile(baseMP4, []byte("existing"), 0o600); err != nil {
+		t.Fatalf("create existing postprocess file: %v", err)
+	}
+
+	manager := &StateManager{
+		config: Config{
+			PostProcessEnabled: true,
+			PostProcessFormat:  "mp4",
+		},
+	}
+
+	got, err := manager.ensureAvailableOutputPath(baseTS)
+	if err != nil {
+		t.Fatalf("expected available path: %v", err)
+	}
+
+	want := filepath.Join(dir, "capture-1.ts")
+	if got != want {
+		t.Fatalf("expected %q, got %q", want, got)
+	}
+}
+
+func TestEnsureAvailableOutputPathSkipsExistingRecordingTarget(t *testing.T) {
+	dir := t.TempDir()
+	baseTS := filepath.Join(dir, "capture.ts")
+
+	if err := os.WriteFile(baseTS, []byte("existing"), 0o600); err != nil {
+		t.Fatalf("create existing recording file: %v", err)
+	}
+
+	manager := &StateManager{
+		config: Config{
+			PostProcessEnabled: true,
+			PostProcessFormat:  "mp4",
+		},
+	}
+
+	got, err := manager.ensureAvailableOutputPath(baseTS)
+	if err != nil {
+		t.Fatalf("expected available path: %v", err)
+	}
+
+	want := filepath.Join(dir, "capture-1.ts")
 	if got != want {
 		t.Fatalf("expected %q, got %q", want, got)
 	}
