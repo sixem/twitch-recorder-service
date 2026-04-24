@@ -88,9 +88,11 @@ func main() {
 		log.Printf("error loading users: %v", err)
 	}
 
+	resolvedUsersDirty := false
 	usersByLogin, usersByID, err := refreshUserCache(twitchClient, store.Users())
 	if err != nil {
 		log.Printf("error resolving users: %v", err)
+		resolvedUsersDirty = true
 	}
 
 	userTick := time.NewTicker(10 * time.Second)
@@ -139,33 +141,29 @@ func main() {
 				log.Printf("error loading users: %v", err)
 				continue
 			}
-			if changed {
-				nextUsersByLogin, nextUsersByID, err := refreshUserCache(twitchClient, store.Users())
-				if err != nil {
-					log.Printf("error resolving users: %v", err)
-					continue
-				}
-				for user := range usersByLogin {
-					if _, ok := nextUsersByLogin[user]; !ok {
-						state.StopRecordingWithReason(user, "removed_from_users")
-					}
-				}
-				addedUsers, removedUsers := diffUserLogins(usersByLogin, nextUsersByLogin)
-				emitEvent(
-					emitter,
-					webhook.EventUsersReloaded,
-					webhook.Correlation{},
-					webhook.UsersReloadedData{
-						TotalUsers:   len(nextUsersByLogin),
-						AddedUsers:   addedUsers,
-						RemovedUsers: removedUsers,
-					},
-				)
-				usersByLogin = nextUsersByLogin
-				usersByID = nextUsersByID
+			var currentUsers []string
+			if changed || resolvedUsersDirty {
+				currentUsers = store.Users()
+			}
+			if err := reloadResolvedUsersIfNeeded(
+				twitchClient,
+				currentUsers,
+				changed,
+				&resolvedUsersDirty,
+				&usersByLogin,
+				&usersByID,
+				state,
+				emitter,
+			); err != nil {
+				log.Printf("error resolving users: %v", err)
+				continue
 			}
 
 		case <-pollTick.C:
+			if resolvedUsersDirty && len(usersByLogin) == 0 {
+				log.Printf("initial poll skipped until users resolve")
+				continue
+			}
 			log.Printf("poll tick (%d users)", len(usersByLogin))
 
 			recordingSnapshotScratch = state.ActiveRecordingsInto(recordingSnapshotScratch)
@@ -263,8 +261,64 @@ func main() {
 	}
 }
 
+type userResolver interface {
+	ResolveUsers([]string) (map[string]twitch.TwitchUser, error)
+}
+
+type recordingStopper interface {
+	StopRecordingWithReason(user, reason string)
+}
+
+func reloadResolvedUsersIfNeeded(
+	resolver userResolver,
+	users []string,
+	usersFileChanged bool,
+	resolvedUsersDirty *bool,
+	usersByLogin *map[string]twitch.TwitchUser,
+	usersByID *map[string]twitch.TwitchUser,
+	state recordingStopper,
+	emitter webhook.Emitter,
+) error {
+	if !usersFileChanged && !*resolvedUsersDirty {
+		return nil
+	}
+
+	wasDirty := *resolvedUsersDirty
+	nextUsersByLogin, nextUsersByID, err := refreshUserCache(resolver, users)
+	if err != nil {
+		*resolvedUsersDirty = true
+		return err
+	}
+
+	for user := range *usersByLogin {
+		if _, ok := nextUsersByLogin[user]; !ok {
+			state.StopRecordingWithReason(user, "removed_from_users")
+		}
+	}
+	if usersFileChanged {
+		addedUsers, removedUsers := diffUserLogins(*usersByLogin, nextUsersByLogin)
+		emitEvent(
+			emitter,
+			webhook.EventUsersReloaded,
+			webhook.Correlation{},
+			webhook.UsersReloadedData{
+				TotalUsers:   len(nextUsersByLogin),
+				AddedUsers:   addedUsers,
+				RemovedUsers: removedUsers,
+			},
+		)
+	} else if wasDirty {
+		log.Printf("resolved users after retry (%d tracked users)", len(nextUsersByLogin))
+	}
+
+	*usersByLogin = nextUsersByLogin
+	*usersByID = nextUsersByID
+	*resolvedUsersDirty = false
+	return nil
+}
+
 // refreshUserCache maps login names and IDs for the current user list.
-func refreshUserCache(client *twitch.TwitchClient, users []string) (map[string]twitch.TwitchUser, map[string]twitch.TwitchUser, error) {
+func refreshUserCache(client userResolver, users []string) (map[string]twitch.TwitchUser, map[string]twitch.TwitchUser, error) {
 	usersByLogin := make(map[string]twitch.TwitchUser)
 	usersByID := make(map[string]twitch.TwitchUser)
 
